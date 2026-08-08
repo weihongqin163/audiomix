@@ -3,7 +3,7 @@
 ## Status
 
 - Date: 2026-08-08
-- State: written spec awaiting user review
+- State: approved
 - Target platforms: Linux and macOS
 - Implementation language: C++11
 - Public ABI: C
