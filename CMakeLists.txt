@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.15)
 project(audiomix VERSION 1.0.0 LANGUAGES C CXX)
 
 find_package(Threads REQUIRED)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
 option(AUDIOMIX_BUILD_TESTS "Build audiomix tests" ON)
 set(AUDIOMIX_SANITIZER "" CACHE STRING "address, undefined, or thread")
@@ -46,7 +48,7 @@ target_sources(audiomix PRIVATE
   third_party/webrtc_limiter/limiter.cc)
 target_include_directories(audiomix PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>)
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_include_directories(audiomix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(audiomix PRIVATE Threads::Threads)
 set_target_properties(audiomix PROPERTIES
@@ -60,8 +62,37 @@ add_executable(mix_minus_example examples/mix_minus_example.c)
 target_link_libraries(mix_minus_example PRIVATE audiomix)
 audiomix_enable_sanitizer(mix_minus_example)
 
+install(TARGETS audiomix EXPORT audiomixTargets
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+  INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES LICENSE.webrtc NOTICE
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/audiomix)
+install(EXPORT audiomixTargets NAMESPACE audiomix::
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/audiomix)
+configure_package_config_file(cmake/audiomixConfig.cmake.in
+  ${CMAKE_CURRENT_BINARY_DIR}/audiomixConfig.cmake
+  INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/audiomix)
+write_basic_package_version_file(
+  ${CMAKE_CURRENT_BINARY_DIR}/audiomixConfigVersion.cmake
+  VERSION ${PROJECT_VERSION}
+  COMPATIBILITY SameMajorVersion)
+install(FILES
+  ${CMAKE_CURRENT_BINARY_DIR}/audiomixConfig.cmake
+  ${CMAKE_CURRENT_BINARY_DIR}/audiomixConfigVersion.cmake
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/audiomix)
+
 if(AUDIOMIX_BUILD_TESTS)
   enable_testing()
+
+  add_test(NAME install_smoke
+    COMMAND ${CMAKE_COMMAND}
+      "-DPROJECT_BINARY_DIR=${CMAKE_BINARY_DIR}"
+      "-DCONSUMER_SOURCE_DIR=${CMAKE_SOURCE_DIR}/tests/install_consumer"
+      "-DSMOKE_ROOT=${CMAKE_BINARY_DIR}/install-smoke"
+      -P ${CMAKE_SOURCE_DIR}/tests/install_smoke.cmake)
+
   function(audiomix_add_cpp_test name)
     add_executable(${name} tests/${name}.cc)
     target_link_libraries(${name} PRIVATE audiomix Threads::Threads)
