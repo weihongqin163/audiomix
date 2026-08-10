@@ -187,9 +187,12 @@ void TestSameSourceProducersPreserveEitherCompleteOrder() {
 
 void TestSecondMixReturnsBusyWithoutChangingData() {
   audiomix::MixerCore mixer(TestConfig());
-  EXPECT_EQ(AM_STATUS_OK, mixer.AddSource("source"));
-  std::vector<int16_t> frame(kSamples10ms, 77);
-  EXPECT_EQ(AM_STATUS_OK, mixer.PushFrame("source", &frame[0], frame.size()));
+  EXPECT_EQ(AM_STATUS_OK, mixer.AddSource("A"));
+  EXPECT_EQ(AM_STATUS_OK, mixer.AddSource("B"));
+  std::vector<int16_t> frame_a(kSamples10ms * 10, 100);
+  std::vector<int16_t> frame_b(kSamples10ms * 10, 200);
+  EXPECT_EQ(AM_STATUS_OK, mixer.PushFrame("A", &frame_a[0], frame_a.size()));
+  EXPECT_EQ(AM_STATUS_OK, mixer.PushFrame("B", &frame_b[0], frame_b.size()));
 
   BlockingGate mix_entered;
   audiomix::MixerCoreTestHooks hooks = EmptyHooks();
@@ -197,26 +200,49 @@ void TestSecondMixReturnsBusyWithoutChangingData() {
   hooks.after_mix_guard_context = &mix_entered;
   mixer.SetTestHooks(hooks);
 
-  std::vector<int16_t> first_output(kSamples10ms, -1);
-  std::vector<int16_t> second_output(kSamples10ms, -2);
-  am_mix_output_t first_descriptor = {"first-monitor", &first_output[0],
-                                      first_output.size()};
-  am_mix_output_t second_descriptor = {"second-monitor", &second_output[0],
-                                       second_output.size()};
+  std::vector<int16_t> first_monitor(kSamples10ms * 10, -11);
+  std::vector<int16_t> first_a(kSamples10ms * 10, -12);
+  std::vector<int16_t> first_b(kSamples10ms * 10, -13);
+  am_mix_output_t first_descriptors[] = {
+      {"monitor", &first_monitor[0], first_monitor.size()},
+      {"A", &first_a[0], first_a.size()},
+      {"B", &first_b[0], first_b.size()},
+  };
+  std::vector<int16_t> second_monitor(kSamples10ms * 10, -21);
+  std::vector<int16_t> second_a(kSamples10ms * 10, -22);
+  std::vector<int16_t> second_b(kSamples10ms * 10, -23);
+  am_mix_output_t second_descriptors[] = {
+      {"monitor", &second_monitor[0], second_monitor.size()},
+      {"A", &second_a[0], second_a.size()},
+      {"B", &second_b[0], second_b.size()},
+  };
   am_status_t first_status = AM_STATUS_INTERNAL_ERROR;
   std::thread first_mix(
-      [&] { first_status = mixer.Mix(10, &first_descriptor, 1); });
+      [&] { first_status = mixer.Mix(100, first_descriptors, 3); });
 
   EXPECT_TRUE(mix_entered.WaitForArrivals(1));
-  const am_status_t second_status = mixer.Mix(10, &second_descriptor, 1);
-  EXPECT_EQ(AM_STATUS_BUSY, second_status);
-  EXPECT_ALL_EQ(first_output, -1);
-  EXPECT_ALL_EQ(second_output, -2);
+  const am_status_t second_status = mixer.Mix(100, second_descriptors, 3);
+  EXPECT_ALL_EQ(first_monitor, -11);
+  EXPECT_ALL_EQ(first_a, -12);
+  EXPECT_ALL_EQ(first_b, -13);
+  EXPECT_ALL_EQ(second_monitor, -21);
+  EXPECT_ALL_EQ(second_a, -22);
+  EXPECT_ALL_EQ(second_b, -23);
 
   mix_entered.Release();
   first_mix.join();
+  EXPECT_TRUE(
+      (first_status == AM_STATUS_OK && second_status == AM_STATUS_BUSY) ||
+      (first_status == AM_STATUS_BUSY && second_status == AM_STATUS_OK));
+
   EXPECT_EQ(AM_STATUS_OK, first_status);
-  EXPECT_ALL_EQ(first_output, 77);
+  EXPECT_ALL_EQ(first_monitor, 300);
+  EXPECT_ALL_EQ(first_a, 200);
+  EXPECT_ALL_EQ(first_b, 100);
+  EXPECT_EQ(AM_STATUS_BUSY, second_status);
+  EXPECT_ALL_EQ(second_monitor, -21);
+  EXPECT_ALL_EQ(second_a, -22);
+  EXPECT_ALL_EQ(second_b, -23);
 }
 
 void TestRemoveInvalidatesRetainedPushAndResetsSourceState() {
