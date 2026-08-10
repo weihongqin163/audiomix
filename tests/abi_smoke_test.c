@@ -1,7 +1,7 @@
 #include "audiomix/audiomix.h"
 
 int main(void) {
-  am_config_t config = {sizeof(am_config_t), 16000, 1, 100, 10};
+  am_config_t config = {sizeof(am_config_t), 16000, 1, 100, 20};
   am_mixer_t* mixer = NULL;
   int16_t frame_a[160];
   int16_t frame_b[160];
@@ -53,27 +53,55 @@ int main(void) {
   }
 
   for (sample = 0; sample < 160; ++sample) {
-    if (output_a[sample] != 500) {
+    if (output_a[sample] != 0) {
       am_mixer_destroy(mixer);
       return 9;
     }
-    if (output_b[sample] != 400) {
+    if (output_b[sample] != 0) {
       am_mixer_destroy(mixer);
       return 10;
     }
   }
 
-  if (am_mixer_remove_source(mixer, "A") != AM_STATUS_OK) {
+  if (am_mixer_push_frame(mixer, "A", frame_a, 160) != AM_STATUS_OK) {
     am_mixer_destroy(mixer);
     return 11;
   }
-  if (am_mixer_remove_source(mixer, "B") != AM_STATUS_OK) {
+  if (am_mixer_push_frame(mixer, "B", frame_b, 160) != AM_STATUS_OK) {
     am_mixer_destroy(mixer);
     return 12;
   }
-  if (am_mixer_remove_source(mixer, "C") != AM_STATUS_OK) {
+  if (am_mixer_push_frame(mixer, "C", frame_c, 160) != AM_STATUS_OK) {
     am_mixer_destroy(mixer);
     return 13;
+  }
+  if (am_mixer_mix(mixer, 10, outputs, 2) != AM_STATUS_OK) {
+    am_mixer_destroy(mixer);
+    return 14;
+  }
+
+  for (sample = 0; sample < 160; ++sample) {
+    if (output_a[sample] != 500) {
+      am_mixer_destroy(mixer);
+      return 15;
+    }
+    if (output_b[sample] != 400) {
+      am_mixer_destroy(mixer);
+      return 16;
+    }
+  }
+
+  if (am_mixer_remove_source(mixer, "A") != AM_STATUS_OK) {
+    am_mixer_destroy(mixer);
+    return 17;
+  }
+  if (am_mixer_remove_source(mixer, "B") != AM_STATUS_OK) {
+    am_mixer_destroy(mixer);
+    return 18;
+  }
+  if (am_mixer_remove_source(mixer, "C") != AM_STATUS_OK) {
+    am_mixer_destroy(mixer);
+    return 19;
   }
 
   am_mixer_destroy(mixer);

@@ -25,9 +25,10 @@ struct MixerConfig {
 
 struct SourceState {
   SourceState(size_t samples, size_t capacity)
-      : active(true), queue(samples, capacity) {}
+      : active(true), ready_for_mix(false), queue(samples, capacity) {}
 
   bool active;
+  bool ready_for_mix;
   std::mutex mutex;
   SourceQueue queue;
 };

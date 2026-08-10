@@ -241,9 +241,12 @@ am_status_t MixerCore::PushFrame(const char* id, const int16_t* samples,
     return AM_STATUS_INVALID_ARGUMENT;
   }
 
-  return source->queue.Push(samples, sample_count)
-             ? AM_STATUS_OK_DROPPED_OLD_DATA
-             : AM_STATUS_OK;
+  const bool dropped = source->queue.Push(samples, sample_count);
+  if (!source->ready_for_mix &&
+      source->queue.size_blocks() >= config_.min_buffer_blocks) {
+    source->ready_for_mix = true;
+  }
+  return dropped ? AM_STATUS_OK_DROPPED_OLD_DATA : AM_STATUS_OK;
 }
 
 am_status_t MixerCore::ValidateMixRequest(uint32_t duration_ms,
@@ -370,6 +373,9 @@ am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
     mix_engine_.ClearTotal();
     for (SourceMap::iterator source_it = sources_.begin();
          source_it != sources_.end(); ++source_it) {
+      if (!source_it->second->ready_for_mix) {
+        continue;
+      }
       const int16_t* const frame = source_it->second->queue.Peek(block);
       if (frame != NULL) {
         mix_engine_.AddToTotal(frame);
@@ -380,7 +386,8 @@ am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
       const char* const target_id = outputs[output].target_source_id;
       const int16_t* self = NULL;
       SourceMap::iterator source_it = FindSource(&sources_, target_id);
-      if (source_it != sources_.end()) {
+      if (source_it != sources_.end() &&
+          source_it->second->ready_for_mix) {
         self = source_it->second->queue.Peek(block);
       }
       LimiterMap::iterator limiter_it = FindLimiter(&limiters_, target_id);
@@ -392,7 +399,13 @@ am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
 
   for (SourceMap::iterator source_it = sources_.begin();
        source_it != sources_.end(); ++source_it) {
+    if (!source_it->second->ready_for_mix) {
+      continue;
+    }
     source_it->second->queue.Consume(block_count);
+    if (source_it->second->queue.size_blocks() == 0) {
+      source_it->second->ready_for_mix = false;
+    }
   }
   return AM_STATUS_OK;
 }

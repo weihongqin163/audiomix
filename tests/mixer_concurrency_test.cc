@@ -400,12 +400,70 @@ void TestAddAndRemoveWaitForStableMixSnapshot() {
   EXPECT_ALL_EQ(second_output, 500);
 }
 
+void TestPushCrossingThresholdAfterSnapshotWaitsForNextMix() {
+  audiomix::MixerConfig config = TestConfig();
+  config.min_buffer_blocks = 2;
+  audiomix::MixerCore mixer(config);
+  EXPECT_EQ(AM_STATUS_OK, mixer.AddSource("threshold"));
+  std::vector<int16_t> first(kSamples10ms, 11);
+  EXPECT_EQ(AM_STATUS_OK,
+            mixer.PushFrame("threshold", &first[0], first.size()));
+
+  BlockingGate sources_locked;
+  audiomix::MixerCoreTestHooks hooks = EmptyHooks();
+  hooks.after_source_locks = &WaitAtHook;
+  hooks.after_source_locks_context = &sources_locked;
+  mixer.SetTestHooks(hooks);
+
+  std::vector<int16_t> first_output(kSamples10ms, -1);
+  am_mix_output_t first_descriptor = {"monitor", &first_output[0],
+                                      first_output.size()};
+  am_status_t mix_status = AM_STATUS_INTERNAL_ERROR;
+  std::thread mix(
+      [&] { mix_status = mixer.Mix(10, &first_descriptor, 1); });
+  const bool mix_arrived = sources_locked.WaitForArrivals(1);
+  EXPECT_TRUE(mix_arrived);
+  if (!mix_arrived) {
+    sources_locked.Release();
+    mix.join();
+    mixer.SetTestHooks(EmptyHooks());
+    return;
+  }
+
+  std::vector<int16_t> second(kSamples10ms, 22);
+  CallProgress push_progress;
+  am_status_t push_status = AM_STATUS_INTERNAL_ERROR;
+  std::thread push([&] {
+    push_progress.MarkStarted();
+    push_status = mixer.PushFrame("threshold", &second[0], second.size());
+    push_progress.MarkCompleted();
+  });
+  EXPECT_TRUE(push_progress.WaitForStarted(1));
+  EXPECT_EQ(0u, push_progress.completed());
+
+  sources_locked.Release();
+  mix.join();
+  push.join();
+  EXPECT_EQ(AM_STATUS_OK, mix_status);
+  EXPECT_ALL_EQ(first_output, 0);
+  EXPECT_EQ(AM_STATUS_OK, push_status);
+
+  mixer.SetTestHooks(EmptyHooks());
+  std::vector<int16_t> next_output(kSamples10ms * 2, -1);
+  am_mix_output_t next_descriptor = {"monitor", &next_output[0],
+                                     next_output.size()};
+  EXPECT_EQ(AM_STATUS_OK, mixer.Mix(20, &next_descriptor, 1));
+  ExpectBlock(next_output, 0, 11);
+  ExpectBlock(next_output, 1, 22);
+}
+
 void RunTests() {
   TestDifferentSourceProducersPreserveEveryBlock();
   TestSameSourceProducersPreserveEitherCompleteOrder();
   TestSecondMixReturnsBusyWithoutChangingData();
   TestRemoveInvalidatesRetainedPushAndResetsSourceState();
   TestAddAndRemoveWaitForStableMixSnapshot();
+  TestPushCrossingThresholdAfterSnapshotWaitsForNextMix();
 }
 
 }  // namespace
