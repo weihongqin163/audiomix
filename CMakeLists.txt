@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.15)
+project(audiomix VERSION 1.0.0 LANGUAGES C CXX)
+
+option(AUDIOMIX_BUILD_TESTS "Build audiomix tests" ON)
+set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(audiomix SHARED src/c_api.cc)
+target_include_directories(audiomix PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+set_target_properties(audiomix PROPERTIES
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN YES
+  VERSION ${PROJECT_VERSION}
+  SOVERSION 1)
+
+if(AUDIOMIX_BUILD_TESTS)
+  enable_testing()
+  function(audiomix_add_cpp_test name)
+    add_executable(${name} tests/${name}.cc)
+    target_link_libraries(${name} PRIVATE audiomix)
+    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME ${name} COMMAND ${name})
+  endfunction()
+
+  add_executable(public_header_c_test tests/public_header_c_test.c)
+  target_link_libraries(public_header_c_test PRIVATE audiomix)
+  add_test(NAME public_header_c_test COMMAND public_header_c_test)
+endif()
