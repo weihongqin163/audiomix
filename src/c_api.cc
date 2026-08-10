@@ -55,9 +55,7 @@ am_status_t ValidateConfig(const am_config_t* config,
   if (config == NULL) {
     return AM_STATUS_INVALID_ARGUMENT;
   }
-  const size_t version_1_size = offsetof(am_config_t, max_buffer_duration_ms) +
-                                sizeof(config->max_buffer_duration_ms);
-  if (config->struct_size < version_1_size) {
+  if (config->struct_size != sizeof(am_config_t)) {
     return AM_STATUS_INVALID_ARGUMENT;
   }
   if (!IsSupportedRate(config->sample_rate_hz) ||
@@ -65,13 +63,17 @@ am_status_t ValidateConfig(const am_config_t* config,
     return AM_STATUS_UNSUPPORTED_FORMAT;
   }
   if (config->max_buffer_duration_ms == 0 ||
-      config->max_buffer_duration_ms % 10 != 0) {
+      config->max_buffer_duration_ms % 10 != 0 ||
+      config->min_buffer_duration_ms == 0 ||
+      config->min_buffer_duration_ms % 10 != 0 ||
+      config->min_buffer_duration_ms > config->max_buffer_duration_ms) {
     return AM_STATUS_INVALID_ARGUMENT;
   }
 
   validated->sample_rate_hz = config->sample_rate_hz;
   validated->channels = config->channels;
   validated->queue_capacity_blocks = config->max_buffer_duration_ms / 10;
+  validated->min_buffer_blocks = config->min_buffer_duration_ms / 10;
   if (!CheckedMultiply(validated->sample_rate_hz / 100, validated->channels,
                        &validated->samples_10ms)) {
     return AM_STATUS_INVALID_ARGUMENT;

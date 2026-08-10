@@ -20,6 +20,7 @@ struct MixerConfig {
   size_t channels;
   size_t samples_10ms;
   size_t queue_capacity_blocks;
+  size_t min_buffer_blocks;
 };
 
 struct SourceState {

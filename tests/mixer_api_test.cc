@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -12,12 +11,8 @@
 
 namespace {
 
-const size_t kConfigV1Size =
-    offsetof(am_config_t, max_buffer_duration_ms) +
-    sizeof(am_config_t::max_buffer_duration_ms);
-
 am_config_t ValidConfig() {
-  am_config_t config = {sizeof(am_config_t), 48000, 2, 100};
+  am_config_t config = {sizeof(am_config_t), 48000, 2, 100, 10};
   return config;
 }
 
@@ -54,16 +49,29 @@ void TestCreateAcceptsEverySupportedFormat() {
   }
 }
 
-void TestCreateAcceptsLargerConfig() {
-  struct ExtendedConfig {
-    am_config_t version_1;
-    uint64_t future_field;
-  };
-  ExtendedConfig extended = {ValidConfig(), UINT64_MAX};
-  extended.version_1.struct_size = sizeof(extended);
-  am_mixer_t* mixer = NULL;
+void TestCreateRejectsWrongStructSize() {
+  am_config_t config = ValidConfig();
+  config.struct_size = sizeof(am_config_t) - 1;
+  ExpectCreateFailure(&config, AM_STATUS_INVALID_ARGUMENT);
 
-  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&extended.version_1, &mixer));
+  config = ValidConfig();
+  config.struct_size = sizeof(am_config_t) + 1;
+  ExpectCreateFailure(&config, AM_STATUS_INVALID_ARGUMENT);
+}
+
+void TestCreateValidatesMinimumBufferDuration() {
+  const uint32_t invalid_durations[] = {0, 9, 110};
+  for (size_t i = 0;
+       i < sizeof(invalid_durations) / sizeof(invalid_durations[0]); ++i) {
+    am_config_t config = ValidConfig();
+    config.min_buffer_duration_ms = invalid_durations[i];
+    ExpectCreateFailure(&config, AM_STATUS_INVALID_ARGUMENT);
+  }
+
+  am_config_t config = ValidConfig();
+  config.min_buffer_duration_ms = config.max_buffer_duration_ms;
+  am_mixer_t* mixer = NULL;
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer));
   EXPECT_TRUE(mixer != NULL);
   am_mixer_destroy(mixer);
 }
@@ -75,9 +83,6 @@ void TestCreateRejectsInvalidArgumentsAndFormats() {
 
   am_config_t config = ValidConfig();
   EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT, am_mixer_create(&config, NULL));
-
-  config.struct_size = kConfigV1Size - 1;
-  ExpectCreateFailure(&config, AM_STATUS_INVALID_ARGUMENT);
 
   const uint32_t invalid_rates[] = {0, 44100};
   for (size_t i = 0;
@@ -774,7 +779,8 @@ void TestStatusStrings() {
 
 void RunTests() {
   TestCreateAcceptsEverySupportedFormat();
-  TestCreateAcceptsLargerConfig();
+  TestCreateRejectsWrongStructSize();
+  TestCreateValidatesMinimumBufferDuration();
   TestCreateRejectsInvalidArgumentsAndFormats();
   TestRequiredSamplesValidatesAndUsesCheckedArithmetic();
   TestSourceLifecycle();

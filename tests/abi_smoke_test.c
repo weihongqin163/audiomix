@@ -1,7 +1,7 @@
 #include "audiomix/audiomix.h"
 
 int main(void) {
-  am_config_t config = {sizeof(am_config_t), 16000, 1, 100};
+  am_config_t config = {sizeof(am_config_t), 16000, 1, 100, 10};
   am_mixer_t* mixer = NULL;
   int16_t frame_a[160];
   int16_t frame_b[160];

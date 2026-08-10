@@ -16,7 +16,7 @@ const size_t kSamples10ms = 80;
 const std::chrono::seconds kTimeout(5);
 
 audiomix::MixerConfig TestConfig() {
-  audiomix::MixerConfig config = {8000, 1, kSamples10ms, 20};
+  audiomix::MixerConfig config = {8000, 1, kSamples10ms, 20, 1};
   return config;
 }
 

@@ -36,6 +36,7 @@ typedef struct am_config {
   uint32_t sample_rate_hz;
   uint32_t channels;
   uint32_t max_buffer_duration_ms;
+  uint32_t min_buffer_duration_ms;
 } am_config_t;
 
 typedef struct am_mix_output {
