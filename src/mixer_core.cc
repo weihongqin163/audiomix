@@ -135,6 +135,12 @@ MixerCore::MixerCore(const MixerConfig& config)
       mix_engine_(config.sample_rate_hz / 100, config.channels),
       mix_in_progress_(false) {}
 
+#if defined(AUDIOMIX_ENABLE_TEST_HOOKS)
+void MixerCore::SetTestHooks(const MixerCoreTestHooks& hooks) {
+  test_hooks_ = hooks;
+}
+#endif
+
 am_status_t MixerCore::AddSource(const char* id) {
   if (id == NULL || id[0] == '\0') {
     return AM_STATUS_INVALID_ARGUMENT;
@@ -206,6 +212,12 @@ am_status_t MixerCore::PushFrame(const char* id, const int16_t* samples,
   if (!source) {
     return AM_STATUS_SOURCE_NOT_FOUND;
   }
+
+#if defined(AUDIOMIX_ENABLE_TEST_HOOKS)
+  if (test_hooks_.after_push_resolve != NULL) {
+    test_hooks_.after_push_resolve(test_hooks_.after_push_resolve_context);
+  }
+#endif
 
   std::lock_guard<std::mutex> source_lock(source->mutex);
   if (!source->active) {
@@ -305,6 +317,12 @@ am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
     return AM_STATUS_BUSY;
   }
 
+#if defined(AUDIOMIX_ENABLE_TEST_HOOKS)
+  if (test_hooks_.after_mix_guard != NULL) {
+    test_hooks_.after_mix_guard(test_hooks_.after_mix_guard_context);
+  }
+#endif
+
   size_t required_sample_count = 0;
   const am_status_t validation_status = ValidateMixRequest(
       duration_ms, outputs, output_count, &required_sample_count);
@@ -342,6 +360,11 @@ am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
   }
 
   AllSourceLock source_locks(&sources_);
+#if defined(AUDIOMIX_ENABLE_TEST_HOOKS)
+  if (test_hooks_.after_source_locks != NULL) {
+    test_hooks_.after_source_locks(test_hooks_.after_source_locks_context);
+  }
+#endif
   target_state_rollback.Dismiss();
   for (size_t block = 0; block < block_count; ++block) {
     mix_engine_.ClearTotal();

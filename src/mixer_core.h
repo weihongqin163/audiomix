@@ -31,6 +31,19 @@ struct SourceState {
   SourceQueue queue;
 };
 
+#if defined(AUDIOMIX_ENABLE_TEST_HOOKS)
+typedef void (*MixerCoreTestHook)(void* context);
+
+struct MixerCoreTestHooks {
+  MixerCoreTestHook after_push_resolve;
+  void* after_push_resolve_context;
+  MixerCoreTestHook after_mix_guard;
+  void* after_mix_guard_context;
+  MixerCoreTestHook after_source_locks;
+  void* after_source_locks_context;
+};
+#endif
+
 class MixerCore {
  public:
   explicit MixerCore(const MixerConfig& config);
@@ -42,6 +55,9 @@ class MixerCore {
   am_status_t Mix(uint32_t duration_ms, am_mix_output_t* outputs,
                   size_t output_count);
   am_status_t RequiredSamples(uint32_t duration_ms, size_t* out) const;
+#if defined(AUDIOMIX_ENABLE_TEST_HOOKS)
+  void SetTestHooks(const MixerCoreTestHooks& hooks);
+#endif
 
  private:
   am_status_t ValidateMixRequest(uint32_t duration_ms,
@@ -55,6 +71,9 @@ class MixerCore {
   std::map<std::string, std::unique_ptr<webrtc_limiter::Limiter> > limiters_;
   MixEngine mix_engine_;
   std::atomic<bool> mix_in_progress_;
+#if defined(AUDIOMIX_ENABLE_TEST_HOOKS)
+  MixerCoreTestHooks test_hooks_ = {};
+#endif
 };
 
 }  // namespace audiomix

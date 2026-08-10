@@ -4,6 +4,33 @@ project(audiomix VERSION 1.0.0 LANGUAGES C CXX)
 find_package(Threads REQUIRED)
 
 option(AUDIOMIX_BUILD_TESTS "Build audiomix tests" ON)
+set(AUDIOMIX_SANITIZER "" CACHE STRING "address, undefined, or thread")
+set_property(CACHE AUDIOMIX_SANITIZER PROPERTY STRINGS
+  "" address undefined thread)
+if(NOT AUDIOMIX_SANITIZER STREQUAL "" AND
+   NOT AUDIOMIX_SANITIZER STREQUAL "address" AND
+   NOT AUDIOMIX_SANITIZER STREQUAL "undefined" AND
+   NOT AUDIOMIX_SANITIZER STREQUAL "thread")
+  message(FATAL_ERROR
+    "AUDIOMIX_SANITIZER must be empty, address, undefined, or thread")
+endif()
+
+function(audiomix_enable_sanitizer target)
+  if(AUDIOMIX_SANITIZER STREQUAL "")
+    return()
+  endif()
+
+  target_compile_options(${target} PRIVATE
+    -fsanitize=${AUDIOMIX_SANITIZER}
+    -fno-omit-frame-pointer)
+  target_link_options(${target} PRIVATE
+    -fsanitize=${AUDIOMIX_SANITIZER})
+  if(AUDIOMIX_SANITIZER STREQUAL "undefined")
+    target_compile_options(${target} PRIVATE
+      -fno-sanitize-recover=undefined)
+  endif()
+endfunction()
+
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -27,6 +54,7 @@ set_target_properties(audiomix PROPERTIES
   VISIBILITY_INLINES_HIDDEN YES
   VERSION ${PROJECT_VERSION}
   SOVERSION 1)
+audiomix_enable_sanitizer(audiomix)
 
 if(AUDIOMIX_BUILD_TESTS)
   enable_testing()
@@ -34,16 +62,29 @@ if(AUDIOMIX_BUILD_TESTS)
     add_executable(${name} tests/${name}.cc)
     target_link_libraries(${name} PRIVATE audiomix Threads::Threads)
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    audiomix_enable_sanitizer(${name})
     add_test(NAME ${name} COMMAND ${name})
   endfunction()
 
   add_executable(public_header_c_test tests/public_header_c_test.c)
   target_link_libraries(public_header_c_test PRIVATE audiomix)
+  audiomix_enable_sanitizer(public_header_c_test)
   add_test(NAME public_header_c_test COMMAND public_header_c_test)
 
   audiomix_add_cpp_test(source_queue_test)
   target_sources(source_queue_test PRIVATE src/source_queue.cc)
   audiomix_add_cpp_test(mixer_api_test)
+  audiomix_add_cpp_test(mixer_concurrency_test)
+  target_compile_definitions(mixer_concurrency_test PRIVATE
+    AUDIOMIX_ENABLE_TEST_HOOKS)
+  target_sources(mixer_concurrency_test PRIVATE
+    src/mix_engine.cc
+    src/mixer_core.cc
+    src/source_queue.cc
+    third_party/webrtc_limiter/compute_interpolated_gain_curve.cc
+    third_party/webrtc_limiter/fixed_digital_level_estimator.cc
+    third_party/webrtc_limiter/interpolated_gain_curve.cc
+    third_party/webrtc_limiter/limiter.cc)
   audiomix_add_cpp_test(webrtc_gain_curve_test)
   target_sources(webrtc_gain_curve_test PRIVATE
     third_party/webrtc_limiter/compute_interpolated_gain_curve.cc
