@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -7,6 +8,7 @@
 
 #include "audiomix/audiomix.h"
 #include "tests/test_harness.h"
+#include "tests/webrtc_limiter_vectors.h"
 
 namespace {
 
@@ -418,6 +420,45 @@ void TestMix40msMatchesFour10msCallsUnderLimiting() {
   am_mixer_destroy(mixer_10ms);
 }
 
+void TestMix60msMatchesPinnedLimiterVector() {
+  const size_t kSamples10ms = 80;
+  am_config_t config = ValidConfig();
+  config.sample_rate_hz = 8000;
+  config.channels = 1;
+  am_mixer_t* mixer = NULL;
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer));
+  if (mixer == NULL) {
+    return;
+  }
+
+  std::vector<int16_t> frame(kSamples10ms * 6, 16384);
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "vector-a"));
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "vector-b"));
+  EXPECT_EQ(AM_STATUS_OK,
+            am_mixer_push_frame(mixer, "vector-a", &frame[0], frame.size()));
+  EXPECT_EQ(AM_STATUS_OK,
+            am_mixer_push_frame(mixer, "vector-b", &frame[0], frame.size()));
+
+  std::vector<int16_t> output(kSamples10ms * 6, 0);
+  am_mix_output_t mix_output = {"vector-target", &output[0], output.size()};
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer, 60, &mix_output, 1));
+
+  bool attenuated = false;
+  const size_t final_block_offset = output.size() - kSamples10ms;
+  for (size_t sample = 0; sample < kSamples10ms; ++sample) {
+    const long rounded = std::lrint(
+        webrtc_limiter_vectors::kConstant32768Frame6[sample]);
+    const int difference = static_cast<int>(output[final_block_offset + sample]) -
+                           static_cast<int>(rounded);
+    EXPECT_TRUE(difference >= -1 && difference <= 1);
+    if (output[final_block_offset + sample] < 32767) {
+      attenuated = true;
+    }
+  }
+  EXPECT_TRUE(attenuated);
+  am_mixer_destroy(mixer);
+}
+
 void TestMix40msCancelsSelfAcrossFormats() {
   const uint32_t rates[] = {8000, 16000, 32000, 48000};
   const uint32_t channels[] = {1, 2};
@@ -580,6 +621,7 @@ void RunTests() {
   TestMixSelfOnlyAndEmptyRegistryProduceSilence();
   TestMix40msUsesUnevenSourceQueueSnapshots();
   TestMix40msMatchesFour10msCallsUnderLimiting();
+  TestMix60msMatchesPinnedLimiterVector();
   TestMix40msCancelsSelfAcrossFormats();
   TestMix100msRetainsNewestBlocksFromOversizedPush();
   TestMixValidatesOneSliceOutputsWithoutConsuming();
