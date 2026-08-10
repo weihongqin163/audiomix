@@ -10,6 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(audiomix SHARED src/c_api.cc)
 target_sources(audiomix PRIVATE
+  src/mix_engine.cc
   src/mixer_core.cc
   src/source_queue.cc
   third_party/webrtc_limiter/compute_interpolated_gain_curve.cc

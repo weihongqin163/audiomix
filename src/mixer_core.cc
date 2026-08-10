@@ -1,8 +1,10 @@
 #include "mixer_core.h"
 
+#include <cstring>
 #include <cstdint>
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace audiomix {
 namespace {
@@ -15,9 +17,94 @@ bool CheckedMultiply(size_t left, size_t right, size_t* result) {
   return true;
 }
 
+typedef std::map<std::string, std::shared_ptr<SourceState> > SourceMap;
+typedef std::map<std::string,
+                 std::unique_ptr<webrtc_limiter::Limiter> > LimiterMap;
+
+SourceMap::iterator FindSource(SourceMap* sources, const char* id) {
+  for (SourceMap::iterator source_it = sources->begin();
+       source_it != sources->end(); ++source_it) {
+    if (source_it->first.compare(id) == 0) {
+      return source_it;
+    }
+  }
+  return sources->end();
+}
+
+LimiterMap::iterator FindLimiter(LimiterMap* limiters, const char* id) {
+  for (LimiterMap::iterator limiter_it = limiters->begin();
+       limiter_it != limiters->end(); ++limiter_it) {
+    if (limiter_it->first.compare(id) == 0) {
+      return limiter_it;
+    }
+  }
+  return limiters->end();
+}
+
+class MixGuard {
+ public:
+  explicit MixGuard(std::atomic<bool>* in_progress)
+      : in_progress_(in_progress), entered_(false) {
+    bool expected = false;
+    entered_ = in_progress_->compare_exchange_strong(expected, true);
+  }
+
+  ~MixGuard() {
+    if (entered_) {
+      in_progress_->store(false);
+    }
+  }
+
+  bool entered() const { return entered_; }
+
+ private:
+  MixGuard(const MixGuard&);
+  MixGuard& operator=(const MixGuard&);
+
+  std::atomic<bool>* in_progress_;
+  bool entered_;
+};
+
+class AllSourceLock {
+ public:
+  explicit AllSourceLock(SourceMap* sources) : sources_(sources) {
+    SourceMap::iterator source_it = sources_->begin();
+    try {
+      for (; source_it != sources_->end(); ++source_it) {
+        source_it->second->mutex.lock();
+      }
+    } catch (...) {
+      while (source_it != sources_->begin()) {
+        --source_it;
+        source_it->second->mutex.unlock();
+      }
+      throw;
+    }
+  }
+
+  ~AllSourceLock() {
+    for (SourceMap::reverse_iterator source_it = sources_->rbegin();
+         source_it != sources_->rend(); ++source_it) {
+      source_it->second->mutex.unlock();
+    }
+  }
+
+ private:
+  AllSourceLock(const AllSourceLock&);
+  AllSourceLock& operator=(const AllSourceLock&);
+
+  SourceMap* sources_;
+};
+
 }  // namespace
 
-MixerCore::MixerCore(const MixerConfig& config) : config_(config) {}
+MixerCore::MixerCore(const MixerConfig& config)
+    : config_(config),
+      registry_mutex_(),
+      sources_(),
+      limiters_(),
+      mix_engine_(config.sample_rate_hz / 100, config.channels),
+      mix_in_progress_(false) {}
 
 am_status_t MixerCore::AddSource(const char* id) {
   if (id == NULL || id[0] == '\0') {
@@ -50,9 +137,12 @@ am_status_t MixerCore::RemoveSource(const char* id) {
   }
 
   std::lock_guard<std::mutex> registry_lock(registry_mutex_);
-  std::map<std::string, std::shared_ptr<SourceState> >::iterator source_it =
-      sources_.find(id);
+  SourceMap::iterator source_it = FindSource(&sources_, id);
+  LimiterMap::iterator limiter_it = FindLimiter(&limiters_, id);
   if (source_it == sources_.end()) {
+    if (limiter_it != limiters_.end()) {
+      limiters_.erase(limiter_it);
+    }
     return AM_STATUS_OK;
   }
 
@@ -60,6 +150,9 @@ am_status_t MixerCore::RemoveSource(const char* id) {
   std::lock_guard<std::mutex> source_lock(source->mutex);
   source->active = false;
   sources_.erase(source_it);
+  if (limiter_it != limiters_.end()) {
+    limiters_.erase(limiter_it);
+  }
   return AM_STATUS_OK;
 }
 
@@ -110,6 +203,99 @@ am_status_t MixerCore::PushFrame(const char* id, const int16_t* samples,
   return source->queue.Push(samples, sample_count)
              ? AM_STATUS_OK_DROPPED_OLD_DATA
              : AM_STATUS_OK;
+}
+
+am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
+                           size_t output_count) {
+  MixGuard mix_guard(&mix_in_progress_);
+  if (!mix_guard.entered()) {
+    return AM_STATUS_BUSY;
+  }
+
+  if (duration_ms != 10 || outputs == NULL || output_count == 0) {
+    return AM_STATUS_INVALID_ARGUMENT;
+  }
+  for (size_t output = 0; output < output_count; ++output) {
+    if (outputs[output].target_source_id == NULL ||
+        outputs[output].target_source_id[0] == '\0' ||
+        outputs[output].samples == NULL) {
+      return AM_STATUS_INVALID_ARGUMENT;
+    }
+    if (outputs[output].sample_count != config_.samples_10ms) {
+      return AM_STATUS_INVALID_OUTPUT_SIZE;
+    }
+    for (size_t prior = 0; prior < output; ++prior) {
+      if (std::strcmp(outputs[prior].target_source_id,
+                      outputs[output].target_source_id) == 0) {
+        return AM_STATUS_DUPLICATE_OUTPUT_ID;
+      }
+    }
+  }
+
+  std::lock_guard<std::mutex> registry_lock(registry_mutex_);
+  size_t missing_limiter_count = 0;
+  for (size_t output = 0; output < output_count; ++output) {
+    if (FindLimiter(&limiters_, outputs[output].target_source_id) ==
+        limiters_.end()) {
+      ++missing_limiter_count;
+    }
+  }
+
+  std::vector<LimiterMap::iterator> inserted_limiters;
+  try {
+    if (missing_limiter_count != 0) {
+      inserted_limiters.reserve(missing_limiter_count);
+      for (size_t output = 0; output < output_count; ++output) {
+        const char* const target_id = outputs[output].target_source_id;
+        if (FindLimiter(&limiters_, target_id) != limiters_.end()) {
+          continue;
+        }
+        std::unique_ptr<webrtc_limiter::Limiter> limiter(
+            new webrtc_limiter::Limiter(config_.sample_rate_hz / 100));
+        const std::pair<LimiterMap::iterator, bool> inserted =
+            limiters_.insert(std::make_pair(std::string(target_id),
+                                            std::move(limiter)));
+        if (inserted.second) {
+          inserted_limiters.push_back(inserted.first);
+        }
+      }
+    }
+  } catch (...) {
+    for (std::vector<LimiterMap::iterator>::reverse_iterator limiter_it =
+             inserted_limiters.rbegin();
+         limiter_it != inserted_limiters.rend(); ++limiter_it) {
+      limiters_.erase(*limiter_it);
+    }
+    throw;
+  }
+
+  AllSourceLock source_locks(&sources_);
+  mix_engine_.ClearTotal();
+  for (SourceMap::iterator source_it = sources_.begin();
+       source_it != sources_.end(); ++source_it) {
+    const int16_t* const frame = source_it->second->queue.Peek(0);
+    if (frame != NULL) {
+      mix_engine_.AddToTotal(frame);
+    }
+  }
+
+  for (size_t output = 0; output < output_count; ++output) {
+    const char* const target_id = outputs[output].target_source_id;
+    const int16_t* self = NULL;
+    SourceMap::iterator source_it = FindSource(&sources_, target_id);
+    if (source_it != sources_.end()) {
+      self = source_it->second->queue.Peek(0);
+    }
+    LimiterMap::iterator limiter_it = FindLimiter(&limiters_, target_id);
+    mix_engine_.RenderTarget(self, limiter_it->second.get(),
+                             outputs[output].samples);
+  }
+
+  for (SourceMap::iterator source_it = sources_.begin();
+       source_it != sources_.end(); ++source_it) {
+    source_it->second->queue.Consume(1);
+  }
+  return AM_STATUS_OK;
 }
 
 am_status_t MixerCore::RequiredSamples(uint32_t duration_ms, size_t* out) const {

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -245,6 +246,134 @@ void TestPushFrameValidatesAndQueuesMultiBlockBatches() {
   am_mixer_destroy(mixer);
 }
 
+void TestMixProducesExactMultiTargetMixMinusAndConsumesSources() {
+  const size_t kSamples10ms = 960;
+  am_config_t config = ValidConfig();
+  am_mixer_t* mixer = NULL;
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer));
+  if (mixer == NULL) {
+    return;
+  }
+
+  const char* ids[] = {"A", "B", "C", "D"};
+  const int16_t values[] = {100, 200, -50, 25};
+  for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+    std::vector<int16_t> frame(kSamples10ms, values[i]);
+    EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, ids[i]));
+    EXPECT_EQ(AM_STATUS_OK,
+              am_mixer_push_frame(mixer, ids[i], &frame[0], frame.size()));
+  }
+
+  std::vector<int16_t> out_a(kSamples10ms, -1);
+  std::vector<int16_t> out_b(kSamples10ms, -1);
+  std::vector<int16_t> out_e(kSamples10ms, -1);
+  am_mix_output_t outputs[] = {
+      {"A", &out_a[0], out_a.size()},
+      {"B", &out_b[0], out_b.size()},
+      {"E", &out_e[0], out_e.size()},
+  };
+
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer, 10, outputs, 3));
+  EXPECT_ALL_EQ(out_a, 175);
+  EXPECT_ALL_EQ(out_b, 75);
+  EXPECT_ALL_EQ(out_e, 275);
+
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer, 10, outputs, 3));
+  EXPECT_ALL_EQ(out_a, 0);
+  EXPECT_ALL_EQ(out_b, 0);
+  EXPECT_ALL_EQ(out_e, 0);
+
+  am_mixer_destroy(mixer);
+}
+
+void TestMixSelfOnlyAndEmptyRegistryProduceSilence() {
+  const size_t kSamples10ms = 960;
+  am_config_t config = ValidConfig();
+  am_mixer_t* mixer = NULL;
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer));
+  if (mixer == NULL) {
+    return;
+  }
+
+  std::vector<int16_t> frame(kSamples10ms, 321);
+  std::vector<int16_t> output(kSamples10ms, -1);
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "only"));
+  EXPECT_EQ(AM_STATUS_OK,
+            am_mixer_push_frame(mixer, "only", &frame[0], frame.size()));
+  am_mix_output_t self_output = {"only", &output[0], output.size()};
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer, 10, &self_output, 1));
+  EXPECT_ALL_EQ(output, 0);
+  am_mixer_destroy(mixer);
+
+  mixer = NULL;
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer));
+  if (mixer == NULL) {
+    return;
+  }
+  std::fill(output.begin(), output.end(), -1);
+  am_mix_output_t empty_output = {"nobody", &output[0], output.size()};
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer, 10, &empty_output, 1));
+  EXPECT_ALL_EQ(output, 0);
+  am_mixer_destroy(mixer);
+}
+
+void TestMixValidatesOneSliceOutputsWithoutConsuming() {
+  const size_t kSamples10ms = 960;
+  std::vector<int16_t> frame(kSamples10ms, 100);
+  std::vector<int16_t> output(kSamples10ms, -1);
+  am_mix_output_t valid = {"unknown", &output[0], output.size()};
+
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(NULL, 10, &valid, 1));
+
+  am_config_t config = ValidConfig();
+  am_mixer_t* mixer = NULL;
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer));
+  if (mixer == NULL) {
+    return;
+  }
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "A"));
+  EXPECT_EQ(AM_STATUS_OK,
+            am_mixer_push_frame(mixer, "A", &frame[0], frame.size()));
+
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(mixer, 0, &valid, 1));
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(mixer, 20, &valid, 1));
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(mixer, 10, NULL, 1));
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(mixer, 10, &valid, 0));
+
+  am_mix_output_t invalid_id = {NULL, &output[0], output.size()};
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(mixer, 10, &invalid_id, 1));
+  invalid_id.target_source_id = "";
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(mixer, 10, &invalid_id, 1));
+
+  am_mix_output_t invalid_samples = {"unknown", NULL, output.size()};
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(mixer, 10, &invalid_samples, 1));
+  am_mix_output_t invalid_size = {"unknown", &output[0], output.size() - 1};
+  EXPECT_EQ(AM_STATUS_INVALID_OUTPUT_SIZE,
+            am_mixer_mix(mixer, 10, &invalid_size, 1));
+
+  std::vector<int16_t> duplicate_output(kSamples10ms, -2);
+  am_mix_output_t duplicates[] = {
+      {"unknown", &output[0], output.size()},
+      {"unknown", &duplicate_output[0], duplicate_output.size()},
+  };
+  EXPECT_EQ(AM_STATUS_DUPLICATE_OUTPUT_ID,
+            am_mixer_mix(mixer, 10, duplicates, 2));
+  EXPECT_ALL_EQ(output, -1);
+  EXPECT_ALL_EQ(duplicate_output, -2);
+
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer, 10, &valid, 1));
+  EXPECT_ALL_EQ(output, 100);
+  am_mixer_destroy(mixer);
+}
+
 void TestStatusStrings() {
   struct StatusText {
     am_status_t status;
@@ -280,6 +409,9 @@ void RunTests() {
   TestRequiredSamplesValidatesAndUsesCheckedArithmetic();
   TestSourceLifecycle();
   TestPushFrameValidatesAndQueuesMultiBlockBatches();
+  TestMixProducesExactMultiTargetMixMinusAndConsumesSources();
+  TestMixSelfOnlyAndEmptyRegistryProduceSilence();
+  TestMixValidatesOneSliceOutputsWithoutConsuming();
   TestStatusStrings();
 }
 
