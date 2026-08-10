@@ -1,5 +1,6 @@
 #include "mixer_core.h"
 
+#include <cstdint>
 #include <limits>
 #include <utility>
 
@@ -94,6 +95,16 @@ am_status_t MixerCore::PushFrame(const char* id, const int16_t* samples,
   if (sample_count == 0 || config_.samples_10ms == 0 ||
       sample_count % config_.samples_10ms != 0) {
     return AM_STATUS_INVALID_FRAME_SIZE;
+  }
+  size_t byte_count = 0;
+  if (!CheckedMultiply(sample_count, sizeof(*samples), &byte_count) ||
+      byte_count > std::numeric_limits<uintptr_t>::max()) {
+    return AM_STATUS_INVALID_ARGUMENT;
+  }
+  const uintptr_t begin = reinterpret_cast<uintptr_t>(samples);
+  if (begin > std::numeric_limits<uintptr_t>::max() -
+                  static_cast<uintptr_t>(byte_count)) {
+    return AM_STATUS_INVALID_ARGUMENT;
   }
 
   return source->queue.Push(samples, sample_count)

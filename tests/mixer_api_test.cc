@@ -231,6 +231,17 @@ void TestPushFrameValidatesAndQueuesMultiBlockBatches() {
             am_mixer_push_frame(mixer, "overflow", &twelve_blocks[0],
                                 twelve_blocks.size()));
 
+  const uintptr_t byte_count = one_block.size() * sizeof(one_block[0]);
+  const int16_t* invalid_range = reinterpret_cast<const int16_t*>(
+      std::numeric_limits<uintptr_t>::max() - byte_count + 1);
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "invalid-range"));
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_push_frame(mixer, "invalid-range", invalid_range,
+                                one_block.size()));
+  EXPECT_EQ(AM_STATUS_OK,
+            am_mixer_push_frame(mixer, "invalid-range", &one_block[0],
+                                one_block.size()));
+
   am_mixer_destroy(mixer);
 }
 
