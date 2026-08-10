@@ -10,7 +10,9 @@ add_library(audiomix SHARED src/c_api.cc)
 target_sources(audiomix PRIVATE
   src/source_queue.cc
   third_party/webrtc_limiter/compute_interpolated_gain_curve.cc
-  third_party/webrtc_limiter/interpolated_gain_curve.cc)
+  third_party/webrtc_limiter/fixed_digital_level_estimator.cc
+  third_party/webrtc_limiter/interpolated_gain_curve.cc
+  third_party/webrtc_limiter/limiter.cc)
 target_include_directories(audiomix PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -40,4 +42,10 @@ if(AUDIOMIX_BUILD_TESTS)
   target_sources(webrtc_gain_curve_test PRIVATE
     third_party/webrtc_limiter/compute_interpolated_gain_curve.cc
     third_party/webrtc_limiter/interpolated_gain_curve.cc)
+  audiomix_add_cpp_test(webrtc_limiter_test)
+  target_sources(webrtc_limiter_test PRIVATE
+    third_party/webrtc_limiter/compute_interpolated_gain_curve.cc
+    third_party/webrtc_limiter/fixed_digital_level_estimator.cc
+    third_party/webrtc_limiter/interpolated_gain_curve.cc
+    third_party/webrtc_limiter/limiter.cc)
 endif()

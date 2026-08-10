@@ -1,5 +1,5 @@
-WebRTC Limiter Gain Curve
-========================
+WebRTC AGC2 Limiter
+===================
 
 This product includes an adapted subset of WebRTC source code from the
 official WebRTC repository:
@@ -8,7 +8,7 @@ official WebRTC repository:
   Faithful mirror used for retrieval: https://github.com/webrtc-mirror/webrtc
   Revision: af93e40ed0e475e23b1daa7545b39200712f2a76
 
-The adaptation boundary consists of these six upstream paths at that exact
+The adaptation boundary consists of these ten upstream paths at that exact
 revision:
 
   modules/audio_processing/agc2/agc2_common.h
@@ -17,14 +17,25 @@ revision:
   modules/audio_processing/agc2/compute_interpolated_gain_curve.cc
   modules/audio_processing/agc2/interpolated_gain_curve.h
   modules/audio_processing/agc2/interpolated_gain_curve.cc
+  modules/audio_processing/agc2/fixed_digital_level_estimator.h
+  modules/audio_processing/agc2/fixed_digital_level_estimator.cc
+  modules/audio_processing/agc2/limiter.h
+  modules/audio_processing/agc2/limiter.cc
 
 The adapted files are located under third_party/webrtc_limiter. WebRTC
-logging, runtime check, metrics, data-dump, and rtc::ArrayView dependencies
-were removed. The upstream test-only coefficient regeneration dependencies
+logging, runtime check, metrics, data-dump, array/audio-frame view, Abseil
+string view, safe conversion, and safe clamp dependencies were removed. The
+upstream test-only coefficient regeneration dependencies
 (`agc2_testing_common` and `limiter_db_gain_curve`) were intentionally not
 ported; the pinned precomputed runtime coefficient tables are authoritative.
 The gain-curve coefficients and interpolation operation order are retained.
 The saturation numerator is capped at 32767 instead of upstream's 32768 so
-the saturation target is the maximum FloatS16 value.
+the saturation target is the maximum FloatS16 value. The level estimator and
+limiter accept interleaved float frames instead of WebRTC planar frame views;
+one maximum envelope and one scaling-factor trajectory remain shared by every
+channel. Invalid fixed frame sizes report `std::invalid_argument` instead of a
+WebRTC runtime-check failure. The fixed-size API omits WebRTC's sample-rate
+setter, gain-curve statistics, logging, and data-dump methods. Reset restores
+both the level filter and the limiter's initial scaling factor.
 
 WebRTC is licensed under the BSD license reproduced in LICENSE.webrtc.
