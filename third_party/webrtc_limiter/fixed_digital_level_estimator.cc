@@ -44,8 +44,9 @@ FixedDigitalLevelEstimator::FixedDigitalLevelEstimator(
 std::array<float, kSubFramesInFrame>
 FixedDigitalLevelEstimator::ComputeLevel(const float* interleaved,
                                          size_t channels) {
-  if (interleaved == NULL || channels == 0) {
-    throw std::invalid_argument("interleaved audio and channels are required");
+  if (interleaved == NULL || (channels != 1 && channels != 2)) {
+    throw std::invalid_argument(
+        "interleaved audio requires 1 (mono) or 2 (stereo) channels");
   }
 
   std::array<float, kSubFramesInFrame> envelope = {{0.0f}};

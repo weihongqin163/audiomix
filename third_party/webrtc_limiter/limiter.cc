@@ -44,8 +44,9 @@ Limiter::Limiter(size_t samples_per_channel)
       samples_per_channel_(samples_per_channel) {}
 
 void Limiter::Process(float* interleaved, size_t channels) {
-  if (interleaved == NULL || channels == 0) {
-    throw std::invalid_argument("interleaved audio and channels are required");
+  if (interleaved == NULL || (channels != 1 && channels != 2)) {
+    throw std::invalid_argument(
+        "interleaved audio requires 1 (mono) or 2 (stereo) channels");
   }
 
   const std::array<float, kSubFramesInFrame> level_estimate =

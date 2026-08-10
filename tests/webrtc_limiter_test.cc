@@ -47,6 +47,67 @@ void TestConstructorsRejectInvalidFrameSizes() {
   }
 }
 
+void ExpectEstimatorRejectsWithoutChangingState(const float* invalid_input,
+                                                size_t channels) {
+  const size_t samples_per_channel = 80;
+  FixedDigitalLevelEstimator estimator(samples_per_channel);
+  FixedDigitalLevelEstimator fresh_estimator(samples_per_channel);
+
+  bool rejected = false;
+  try {
+    estimator.ComputeLevel(invalid_input, channels);
+  } catch (const std::invalid_argument&) {
+    rejected = true;
+  }
+  EXPECT_TRUE(rejected);
+
+  std::vector<float> silence(samples_per_channel, 0.0f);
+  const std::array<float, audiomix::webrtc_limiter::kSubFramesInFrame>
+      actual = estimator.ComputeLevel(silence.data(), 1);
+  const std::array<float, audiomix::webrtc_limiter::kSubFramesInFrame>
+      expected = fresh_estimator.ComputeLevel(silence.data(), 1);
+  EXPECT_TRUE(actual == expected);
+}
+
+void TestEstimatorRejectsUnsupportedChannelsWithoutChangingState() {
+  const size_t samples_per_channel = 80;
+  std::vector<float> valid_buffer(samples_per_channel * 3, 40000.0f);
+
+  ExpectEstimatorRejectsWithoutChangingState(valid_buffer.data(), 0);
+  ExpectEstimatorRejectsWithoutChangingState(valid_buffer.data(), 3);
+  ExpectEstimatorRejectsWithoutChangingState(NULL, 1);
+}
+
+void ExpectLimiterRejectsWithoutChangingState(float* invalid_input,
+                                              size_t channels) {
+  const size_t samples_per_channel = 80;
+  Limiter limiter(samples_per_channel);
+  Limiter fresh_limiter(samples_per_channel);
+
+  bool rejected = false;
+  try {
+    limiter.Process(invalid_input, channels);
+  } catch (const std::invalid_argument&) {
+    rejected = true;
+  }
+  EXPECT_TRUE(rejected);
+
+  std::vector<float> actual(samples_per_channel, 20000.0f);
+  std::vector<float> expected = actual;
+  limiter.Process(actual.data(), 1);
+  fresh_limiter.Process(expected.data(), 1);
+  EXPECT_TRUE(actual == expected);
+}
+
+void TestLimiterRejectsUnsupportedChannelsWithoutChangingState() {
+  const size_t samples_per_channel = 80;
+  std::vector<float> valid_buffer(samples_per_channel * 3, 40000.0f);
+
+  ExpectLimiterRejectsWithoutChangingState(valid_buffer.data(), 0);
+  ExpectLimiterRejectsWithoutChangingState(valid_buffer.data(), 3);
+  ExpectLimiterRejectsWithoutChangingState(NULL, 1);
+}
+
 void TestEstimatorSilenceAtSupportedFrameSizes() {
   for (size_t size_index = 0;
        size_index < sizeof(kSupportedSamplesPerChannel) /
@@ -207,6 +268,8 @@ void TestPinnedReferenceVectors() {
 
 void RunTests() {
   TestConstructorsRejectInvalidFrameSizes();
+  TestEstimatorRejectsUnsupportedChannelsWithoutChangingState();
+  TestLimiterRejectsUnsupportedChannelsWithoutChangingState();
   TestEstimatorSilenceAtSupportedFrameSizes();
   TestLimiterSilenceAtSupportedFrameSizes();
   TestSustainedSignalPreservesStateAcrossSixFrames();
