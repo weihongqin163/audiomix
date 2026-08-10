@@ -7,10 +7,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(audiomix SHARED src/c_api.cc)
-target_sources(audiomix PRIVATE src/source_queue.cc)
+target_sources(audiomix PRIVATE
+  src/source_queue.cc
+  third_party/webrtc_limiter/compute_interpolated_gain_curve.cc
+  third_party/webrtc_limiter/interpolated_gain_curve.cc)
 target_include_directories(audiomix PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
+target_include_directories(audiomix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 set_target_properties(audiomix PROPERTIES
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES
@@ -32,4 +36,8 @@ if(AUDIOMIX_BUILD_TESTS)
 
   audiomix_add_cpp_test(source_queue_test)
   target_sources(source_queue_test PRIVATE src/source_queue.cc)
+  audiomix_add_cpp_test(webrtc_gain_curve_test)
+  target_sources(webrtc_gain_curve_test PRIVATE
+    third_party/webrtc_limiter/compute_interpolated_gain_curve.cc
+    third_party/webrtc_limiter/interpolated_gain_curve.cc)
 endif()

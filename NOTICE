@@ -1,0 +1,30 @@
+WebRTC Limiter Gain Curve
+========================
+
+This product includes an adapted subset of WebRTC source code from the
+official WebRTC repository:
+
+  Repository: https://webrtc.googlesource.com/src
+  Faithful mirror used for retrieval: https://github.com/webrtc-mirror/webrtc
+  Revision: af93e40ed0e475e23b1daa7545b39200712f2a76
+
+The adaptation boundary consists of these six upstream paths at that exact
+revision:
+
+  modules/audio_processing/agc2/agc2_common.h
+  modules/audio_processing/agc2/gain_map_internal.h
+  modules/audio_processing/agc2/compute_interpolated_gain_curve.h
+  modules/audio_processing/agc2/compute_interpolated_gain_curve.cc
+  modules/audio_processing/agc2/interpolated_gain_curve.h
+  modules/audio_processing/agc2/interpolated_gain_curve.cc
+
+The adapted files are located under third_party/webrtc_limiter. WebRTC
+logging, runtime check, metrics, data-dump, and rtc::ArrayView dependencies
+were removed. The upstream test-only coefficient regeneration dependencies
+(`agc2_testing_common` and `limiter_db_gain_curve`) were intentionally not
+ported; the pinned precomputed runtime coefficient tables are authoritative.
+The gain-curve coefficients and interpolation operation order are retained.
+The saturation numerator is capped at 32767 instead of upstream's 32768 so
+the saturation target is the maximum FloatS16 value.
+
+WebRTC is licensed under the BSD license reproduced in LICENSE.webrtc.
