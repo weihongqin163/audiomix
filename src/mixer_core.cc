@@ -96,6 +96,35 @@ class AllSourceLock {
   SourceMap* sources_;
 };
 
+class TargetStateRollback {
+ public:
+  explicit TargetStateRollback(LimiterMap* limiters)
+      : limiters_(limiters), inserted_(), active_(true) {}
+
+  ~TargetStateRollback() {
+    if (!active_) {
+      return;
+    }
+    for (std::vector<LimiterMap::iterator>::reverse_iterator limiter_it =
+             inserted_.rbegin();
+         limiter_it != inserted_.rend(); ++limiter_it) {
+      limiters_->erase(*limiter_it);
+    }
+  }
+
+  void Reserve(size_t count) { inserted_.reserve(count); }
+  void Track(LimiterMap::iterator limiter) { inserted_.push_back(limiter); }
+  void Dismiss() { active_ = false; }
+
+ private:
+  TargetStateRollback(const TargetStateRollback&);
+  TargetStateRollback& operator=(const TargetStateRollback&);
+
+  LimiterMap* limiters_;
+  std::vector<LimiterMap::iterator> inserted_;
+  bool active_;
+};
+
 }  // namespace
 
 MixerCore::MixerCore(const MixerConfig& config)
@@ -205,32 +234,44 @@ am_status_t MixerCore::PushFrame(const char* id, const int16_t* samples,
              : AM_STATUS_OK;
 }
 
-am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
-                           size_t output_count) {
-  MixGuard mix_guard(&mix_in_progress_);
-  if (!mix_guard.entered()) {
-    return AM_STATUS_BUSY;
-  }
-
+am_status_t MixerCore::ValidateMixRequest(uint32_t duration_ms,
+                                          am_mix_output_t* outputs,
+                                          size_t output_count,
+                                          size_t* required_samples) const {
+  *required_samples = 0;
   if (duration_ms == 0 || duration_ms % 10 != 0 || outputs == NULL ||
       output_count == 0) {
     return AM_STATUS_INVALID_ARGUMENT;
   }
   const size_t block_count = static_cast<size_t>(duration_ms / 10);
-  size_t required_sample_count = 0;
   if (!CheckedMultiply(block_count, config_.samples_10ms,
-                       &required_sample_count)) {
+                       required_samples)) {
     return AM_STATUS_INVALID_ARGUMENT;
   }
+  size_t required_bytes = 0;
+  if (!CheckedMultiply(*required_samples, sizeof(int16_t), &required_bytes) ||
+      required_bytes > std::numeric_limits<uintptr_t>::max()) {
+    return AM_STATUS_INVALID_ARGUMENT;
+  }
+
   for (size_t output = 0; output < output_count; ++output) {
     if (outputs[output].target_source_id == NULL ||
         outputs[output].target_source_id[0] == '\0' ||
         outputs[output].samples == NULL) {
       return AM_STATUS_INVALID_ARGUMENT;
     }
-    if (outputs[output].sample_count != required_sample_count) {
+    if (outputs[output].sample_count != *required_samples) {
       return AM_STATUS_INVALID_OUTPUT_SIZE;
     }
+    const uintptr_t begin =
+        reinterpret_cast<uintptr_t>(outputs[output].samples);
+    if (begin > std::numeric_limits<uintptr_t>::max() -
+                    static_cast<uintptr_t>(required_bytes)) {
+      return AM_STATUS_INVALID_ARGUMENT;
+    }
+  }
+
+  for (size_t output = 0; output < output_count; ++output) {
     for (size_t prior = 0; prior < output; ++prior) {
       if (std::strcmp(outputs[prior].target_source_id,
                       outputs[output].target_source_id) == 0) {
@@ -238,6 +279,39 @@ am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
       }
     }
   }
+
+  for (size_t output = 0; output < output_count; ++output) {
+    const uintptr_t output_begin =
+        reinterpret_cast<uintptr_t>(outputs[output].samples);
+    const uintptr_t output_end =
+        output_begin + static_cast<uintptr_t>(required_bytes);
+    for (size_t prior = 0; prior < output; ++prior) {
+      const uintptr_t prior_begin =
+          reinterpret_cast<uintptr_t>(outputs[prior].samples);
+      const uintptr_t prior_end =
+          prior_begin + static_cast<uintptr_t>(required_bytes);
+      if (output_begin < prior_end && prior_begin < output_end) {
+        return AM_STATUS_INVALID_ARGUMENT;
+      }
+    }
+  }
+  return AM_STATUS_OK;
+}
+
+am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
+                           size_t output_count) {
+  MixGuard mix_guard(&mix_in_progress_);
+  if (!mix_guard.entered()) {
+    return AM_STATUS_BUSY;
+  }
+
+  size_t required_sample_count = 0;
+  const am_status_t validation_status = ValidateMixRequest(
+      duration_ms, outputs, output_count, &required_sample_count);
+  if (validation_status != AM_STATUS_OK) {
+    return validation_status;
+  }
+  const size_t block_count = required_sample_count / config_.samples_10ms;
 
   std::lock_guard<std::mutex> registry_lock(registry_mutex_);
   size_t missing_limiter_count = 0;
@@ -248,35 +322,27 @@ am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
     }
   }
 
-  std::vector<LimiterMap::iterator> inserted_limiters;
-  try {
-    if (missing_limiter_count != 0) {
-      inserted_limiters.reserve(missing_limiter_count);
-      for (size_t output = 0; output < output_count; ++output) {
-        const char* const target_id = outputs[output].target_source_id;
-        if (FindLimiter(&limiters_, target_id) != limiters_.end()) {
-          continue;
-        }
-        std::unique_ptr<webrtc_limiter::Limiter> limiter(
-            new webrtc_limiter::Limiter(config_.sample_rate_hz / 100));
-        const std::pair<LimiterMap::iterator, bool> inserted =
-            limiters_.insert(std::make_pair(std::string(target_id),
-                                            std::move(limiter)));
-        if (inserted.second) {
-          inserted_limiters.push_back(inserted.first);
-        }
+  TargetStateRollback target_state_rollback(&limiters_);
+  if (missing_limiter_count != 0) {
+    target_state_rollback.Reserve(output_count);
+    for (size_t output = 0; output < output_count; ++output) {
+      const char* const target_id = outputs[output].target_source_id;
+      if (FindLimiter(&limiters_, target_id) != limiters_.end()) {
+        continue;
+      }
+      std::unique_ptr<webrtc_limiter::Limiter> limiter(
+          new webrtc_limiter::Limiter(config_.sample_rate_hz / 100));
+      const std::pair<LimiterMap::iterator, bool> inserted =
+          limiters_.insert(std::make_pair(std::string(target_id),
+                                          std::move(limiter)));
+      if (inserted.second) {
+        target_state_rollback.Track(inserted.first);
       }
     }
-  } catch (...) {
-    for (std::vector<LimiterMap::iterator>::reverse_iterator limiter_it =
-             inserted_limiters.rbegin();
-         limiter_it != inserted_limiters.rend(); ++limiter_it) {
-      limiters_.erase(*limiter_it);
-    }
-    throw;
   }
 
   AllSourceLock source_locks(&sources_);
+  target_state_rollback.Dismiss();
   for (size_t block = 0; block < block_count; ++block) {
     mix_engine_.ClearTotal();
     for (SourceMap::iterator source_it = sources_.begin();

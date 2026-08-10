@@ -525,61 +525,223 @@ void TestMix100msRetainsNewestBlocksFromOversizedPush() {
   am_mixer_destroy(mixer);
 }
 
-void TestMixValidatesOneSliceOutputsWithoutConsuming() {
-  const size_t kSamples10ms = 960;
-  std::vector<int16_t> frame(kSamples10ms, 100);
-  std::vector<int16_t> output(kSamples10ms, -1);
-  am_mix_output_t valid = {"unknown", &output[0], output.size()};
+const size_t kTransactionSamples10ms = 960;
+const int16_t kTransactionSentinel = 0x1234;
+const int16_t kTransactionInput = 321;
 
-  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
-            am_mixer_mix(NULL, 10, &valid, 1));
-
-  am_config_t config = ValidConfig();
-  am_mixer_t* mixer = NULL;
-  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer));
-  if (mixer == NULL) {
-    return;
+class MixTransactionFixture {
+ public:
+  MixTransactionFixture()
+      : mixer_(NULL), output_(kTransactionSamples10ms,
+                              kTransactionSentinel) {
+    am_config_t config = ValidConfig();
+    EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer_));
+    if (mixer_ == NULL) {
+      return;
+    }
+    std::vector<int16_t> frame(kTransactionSamples10ms, kTransactionInput);
+    EXPECT_EQ(AM_STATUS_OK,
+              am_mixer_add_source(mixer_, "transaction-source"));
+    EXPECT_EQ(AM_STATUS_OK,
+              am_mixer_push_frame(mixer_, "transaction-source", &frame[0],
+                                  frame.size()));
   }
-  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "A"));
-  EXPECT_EQ(AM_STATUS_OK,
-            am_mixer_push_frame(mixer, "A", &frame[0], frame.size()));
 
-  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
-            am_mixer_mix(mixer, 0, &valid, 1));
-  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
-            am_mixer_mix(mixer, 11, &valid, 1));
-  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
-            am_mixer_mix(mixer, 10, NULL, 1));
-  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
-            am_mixer_mix(mixer, 10, &valid, 0));
+  ~MixTransactionFixture() { am_mixer_destroy(mixer_); }
 
-  am_mix_output_t invalid_id = {NULL, &output[0], output.size()};
-  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
-            am_mixer_mix(mixer, 10, &invalid_id, 1));
-  invalid_id.target_source_id = "";
-  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
-            am_mixer_mix(mixer, 10, &invalid_id, 1));
+  am_mixer_t* mixer() const { return mixer_; }
+  int16_t* output_data() { return &output_[0]; }
+  size_t output_size() const { return output_.size(); }
 
-  am_mix_output_t invalid_samples = {"unknown", NULL, output.size()};
+  void ExpectOutputUnchanged() const {
+    EXPECT_ALL_EQ(output_, kTransactionSentinel);
+  }
+
+  void ExpectQueuedInput() {
+    if (mixer_ == NULL) {
+      return;
+    }
+    am_mix_output_t valid = {"transaction-listener", &output_[0],
+                             output_.size()};
+    EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer_, 10, &valid, 1));
+    EXPECT_ALL_EQ(output_, kTransactionInput);
+  }
+
+ private:
+  MixTransactionFixture(const MixTransactionFixture&);
+  MixTransactionFixture& operator=(const MixTransactionFixture&);
+
+  am_mixer_t* mixer_;
+  std::vector<int16_t> output_;
+};
+
+void TestMixRejectsNullMixer() {
+  std::vector<int16_t> output(kTransactionSamples10ms,
+                              kTransactionSentinel);
+  am_mix_output_t descriptor = {"listener", &output[0], output.size()};
   EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
-            am_mixer_mix(mixer, 10, &invalid_samples, 1));
-  am_mix_output_t invalid_size = {"unknown", &output[0], output.size() - 1};
+            am_mixer_mix(NULL, 10, &descriptor, 1));
+  EXPECT_ALL_EQ(output, kTransactionSentinel);
+}
+
+void TestMixInvalidDurationsAreTransactional() {
+  const uint32_t durations[] = {0, 11};
+  for (size_t i = 0; i < sizeof(durations) / sizeof(durations[0]); ++i) {
+    MixTransactionFixture fixture;
+    am_mix_output_t output = {"listener", fixture.output_data(),
+                              fixture.output_size()};
+    EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+              am_mixer_mix(fixture.mixer(), durations[i], &output, 1));
+    fixture.ExpectOutputUnchanged();
+    fixture.ExpectQueuedInput();
+  }
+}
+
+void TestMixInvalidOutputArraysAreTransactional() {
+  {
+    MixTransactionFixture fixture;
+    am_mix_output_t output = {"listener", fixture.output_data(),
+                              fixture.output_size()};
+    EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+              am_mixer_mix(fixture.mixer(), 10, &output, 0));
+    fixture.ExpectOutputUnchanged();
+    fixture.ExpectQueuedInput();
+  }
+  {
+    MixTransactionFixture fixture;
+    EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+              am_mixer_mix(fixture.mixer(), 10, NULL, 1));
+    fixture.ExpectOutputUnchanged();
+    fixture.ExpectQueuedInput();
+  }
+}
+
+void TestMixInvalidTargetIdsAreTransactional() {
+  const char* ids[] = {NULL, ""};
+  for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+    MixTransactionFixture fixture;
+    am_mix_output_t output = {ids[i], fixture.output_data(),
+                              fixture.output_size()};
+    EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+              am_mixer_mix(fixture.mixer(), 10, &output, 1));
+    fixture.ExpectOutputUnchanged();
+    fixture.ExpectQueuedInput();
+  }
+}
+
+void TestMixNullSamplesAreTransactional() {
+  MixTransactionFixture fixture;
+  am_mix_output_t outputs[] = {
+      {"listener-a", fixture.output_data(), fixture.output_size()},
+      {"listener-b", NULL, fixture.output_size()},
+  };
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(fixture.mixer(), 10, outputs, 2));
+  fixture.ExpectOutputUnchanged();
+  fixture.ExpectQueuedInput();
+}
+
+void TestMixWrongSampleCountIsTransactional() {
+  MixTransactionFixture fixture;
+  am_mix_output_t output = {"listener", fixture.output_data(),
+                            fixture.output_size() - 1};
   EXPECT_EQ(AM_STATUS_INVALID_OUTPUT_SIZE,
-            am_mixer_mix(mixer, 10, &invalid_size, 1));
+            am_mixer_mix(fixture.mixer(), 10, &output, 1));
+  fixture.ExpectOutputUnchanged();
+  fixture.ExpectQueuedInput();
+}
 
-  std::vector<int16_t> duplicate_output(kSamples10ms, -2);
-  am_mix_output_t duplicates[] = {
-      {"unknown", &output[0], output.size()},
-      {"unknown", &duplicate_output[0], duplicate_output.size()},
+void TestMixDuplicateTargetIdsAreTransactional() {
+  MixTransactionFixture fixture;
+  std::vector<int16_t> second_output(kTransactionSamples10ms,
+                                     kTransactionSentinel);
+  am_mix_output_t outputs[] = {
+      {"duplicate", fixture.output_data(), fixture.output_size()},
+      {"duplicate", &second_output[0], second_output.size()},
   };
   EXPECT_EQ(AM_STATUS_DUPLICATE_OUTPUT_ID,
-            am_mixer_mix(mixer, 10, duplicates, 2));
-  EXPECT_ALL_EQ(output, -1);
-  EXPECT_ALL_EQ(duplicate_output, -2);
+            am_mixer_mix(fixture.mixer(), 10, outputs, 2));
+  fixture.ExpectOutputUnchanged();
+  EXPECT_ALL_EQ(second_output, kTransactionSentinel);
+  fixture.ExpectQueuedInput();
+}
 
-  EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer, 10, &valid, 1));
-  EXPECT_ALL_EQ(output, 100);
-  am_mixer_destroy(mixer);
+void TestMixEqualOutputPointersAreTransactional() {
+  MixTransactionFixture fixture;
+  am_mix_output_t outputs[] = {
+      {"listener-a", fixture.output_data(), fixture.output_size()},
+      {"listener-b", fixture.output_data(), fixture.output_size()},
+  };
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(fixture.mixer(), 10, outputs, 2));
+  fixture.ExpectOutputUnchanged();
+  fixture.ExpectQueuedInput();
+}
+
+void TestMixPartiallyOverlappingOutputsAreTransactional() {
+  MixTransactionFixture fixture;
+  const size_t offset = kTransactionSamples10ms / 2;
+  std::vector<int16_t> overlapping(kTransactionSamples10ms + offset,
+                                   kTransactionSentinel);
+  am_mix_output_t outputs[] = {
+      {"listener-a", &overlapping[0], kTransactionSamples10ms},
+      {"listener-b", &overlapping[offset], kTransactionSamples10ms},
+  };
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(fixture.mixer(), 10, outputs, 2));
+  EXPECT_ALL_EQ(overlapping, kTransactionSentinel);
+  fixture.ExpectOutputUnchanged();
+  fixture.ExpectQueuedInput();
+}
+
+void TestMixOutputAddressOverflowIsTransactional() {
+  MixTransactionFixture fixture;
+  const uintptr_t bytes =
+      kTransactionSamples10ms * sizeof(int16_t);
+  int16_t* const invalid_range = reinterpret_cast<int16_t*>(
+      std::numeric_limits<uintptr_t>::max() - bytes + 1);
+  am_mix_output_t outputs[] = {
+      {"listener-a", fixture.output_data(), fixture.output_size()},
+      {"listener-b", invalid_range, fixture.output_size()},
+  };
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(fixture.mixer(), 10, outputs, 2));
+  fixture.ExpectOutputUnchanged();
+  fixture.ExpectQueuedInput();
+}
+
+void TestMixRejectsRequiredArithmeticOverflowWhenRepresentable() {
+  const size_t samples_per_block = kTransactionSamples10ms;
+  const size_t max_size = std::numeric_limits<size_t>::max();
+  const size_t largest_block_count =
+      static_cast<size_t>((UINT32_MAX - 5u) / 10u);
+  if (largest_block_count > max_size / samples_per_block) {
+    MixTransactionFixture fixture;
+    am_mix_output_t output = {"listener", fixture.output_data(), max_size};
+    EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+              am_mixer_mix(fixture.mixer(), UINT32_MAX - 5u, &output, 1));
+    fixture.ExpectOutputUnchanged();
+    fixture.ExpectQueuedInput();
+  }
+
+  const size_t first_overflowing_block =
+      max_size / (samples_per_block * sizeof(int16_t)) + 1;
+  if (first_overflowing_block > UINT32_MAX / 10u) {
+    return;
+  }
+
+  MixTransactionFixture fixture;
+  const uint32_t duration_ms =
+      static_cast<uint32_t>(first_overflowing_block * 10u);
+  const size_t required_samples = first_overflowing_block * samples_per_block;
+  am_mix_output_t outputs[] = {
+      {"listener-a", fixture.output_data(), required_samples},
+      {"listener-b", reinterpret_cast<int16_t*>(0x1000), required_samples},
+  };
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_mix(fixture.mixer(), duration_ms, outputs, 2));
+  fixture.ExpectOutputUnchanged();
+  fixture.ExpectQueuedInput();
 }
 
 void TestStatusStrings() {
@@ -624,7 +786,17 @@ void RunTests() {
   TestMix60msMatchesPinnedLimiterVector();
   TestMix40msCancelsSelfAcrossFormats();
   TestMix100msRetainsNewestBlocksFromOversizedPush();
-  TestMixValidatesOneSliceOutputsWithoutConsuming();
+  TestMixRejectsNullMixer();
+  TestMixInvalidDurationsAreTransactional();
+  TestMixInvalidOutputArraysAreTransactional();
+  TestMixInvalidTargetIdsAreTransactional();
+  TestMixNullSamplesAreTransactional();
+  TestMixWrongSampleCountIsTransactional();
+  TestMixDuplicateTargetIdsAreTransactional();
+  TestMixEqualOutputPointersAreTransactional();
+  TestMixPartiallyOverlappingOutputsAreTransactional();
+  TestMixOutputAddressOverflowIsTransactional();
+  TestMixRejectsRequiredArithmeticOverflowWhenRepresentable();
   TestStatusStrings();
 }
 

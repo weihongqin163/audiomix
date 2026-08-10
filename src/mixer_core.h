@@ -44,6 +44,11 @@ class MixerCore {
   am_status_t RequiredSamples(uint32_t duration_ms, size_t* out) const;
 
  private:
+  am_status_t ValidateMixRequest(uint32_t duration_ms,
+                                 am_mix_output_t* outputs,
+                                 size_t output_count,
+                                 size_t* required_samples) const;
+
   MixerConfig config_;
   mutable std::mutex registry_mutex_;
   std::map<std::string, std::shared_ptr<SourceState> > sources_;
