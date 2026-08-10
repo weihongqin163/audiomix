@@ -212,7 +212,14 @@ am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
     return AM_STATUS_BUSY;
   }
 
-  if (duration_ms != 10 || outputs == NULL || output_count == 0) {
+  if (duration_ms == 0 || duration_ms % 10 != 0 || outputs == NULL ||
+      output_count == 0) {
+    return AM_STATUS_INVALID_ARGUMENT;
+  }
+  const size_t block_count = static_cast<size_t>(duration_ms / 10);
+  size_t required_sample_count = 0;
+  if (!CheckedMultiply(block_count, config_.samples_10ms,
+                       &required_sample_count)) {
     return AM_STATUS_INVALID_ARGUMENT;
   }
   for (size_t output = 0; output < output_count; ++output) {
@@ -221,7 +228,7 @@ am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
         outputs[output].samples == NULL) {
       return AM_STATUS_INVALID_ARGUMENT;
     }
-    if (outputs[output].sample_count != config_.samples_10ms) {
+    if (outputs[output].sample_count != required_sample_count) {
       return AM_STATUS_INVALID_OUTPUT_SIZE;
     }
     for (size_t prior = 0; prior < output; ++prior) {
@@ -270,30 +277,33 @@ am_status_t MixerCore::Mix(uint32_t duration_ms, am_mix_output_t* outputs,
   }
 
   AllSourceLock source_locks(&sources_);
-  mix_engine_.ClearTotal();
-  for (SourceMap::iterator source_it = sources_.begin();
-       source_it != sources_.end(); ++source_it) {
-    const int16_t* const frame = source_it->second->queue.Peek(0);
-    if (frame != NULL) {
-      mix_engine_.AddToTotal(frame);
+  for (size_t block = 0; block < block_count; ++block) {
+    mix_engine_.ClearTotal();
+    for (SourceMap::iterator source_it = sources_.begin();
+         source_it != sources_.end(); ++source_it) {
+      const int16_t* const frame = source_it->second->queue.Peek(block);
+      if (frame != NULL) {
+        mix_engine_.AddToTotal(frame);
+      }
+    }
+
+    for (size_t output = 0; output < output_count; ++output) {
+      const char* const target_id = outputs[output].target_source_id;
+      const int16_t* self = NULL;
+      SourceMap::iterator source_it = FindSource(&sources_, target_id);
+      if (source_it != sources_.end()) {
+        self = source_it->second->queue.Peek(block);
+      }
+      LimiterMap::iterator limiter_it = FindLimiter(&limiters_, target_id);
+      mix_engine_.RenderTarget(
+          self, limiter_it->second.get(),
+          outputs[output].samples + block * config_.samples_10ms);
     }
   }
 
-  for (size_t output = 0; output < output_count; ++output) {
-    const char* const target_id = outputs[output].target_source_id;
-    const int16_t* self = NULL;
-    SourceMap::iterator source_it = FindSource(&sources_, target_id);
-    if (source_it != sources_.end()) {
-      self = source_it->second->queue.Peek(0);
-    }
-    LimiterMap::iterator limiter_it = FindLimiter(&limiters_, target_id);
-    mix_engine_.RenderTarget(self, limiter_it->second.get(),
-                             outputs[output].samples);
-  }
-
   for (SourceMap::iterator source_it = sources_.begin();
        source_it != sources_.end(); ++source_it) {
-    source_it->second->queue.Consume(1);
+    source_it->second->queue.Consume(block_count);
   }
   return AM_STATUS_OK;
 }

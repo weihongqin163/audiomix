@@ -317,6 +317,173 @@ void TestMixSelfOnlyAndEmptyRegistryProduceSilence() {
   am_mixer_destroy(mixer);
 }
 
+void ExpectBlockValue(const std::vector<int16_t>& samples, size_t block,
+                      size_t samples_10ms, int16_t expected) {
+  const size_t first_sample = block * samples_10ms;
+  for (size_t sample = 0; sample < samples_10ms; ++sample) {
+    EXPECT_EQ(expected, samples[first_sample + sample]);
+  }
+}
+
+void TestMix40msUsesUnevenSourceQueueSnapshots() {
+  const size_t kSamples10ms = 960;
+  am_config_t config = ValidConfig();
+  am_mixer_t* mixer = NULL;
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer));
+  if (mixer == NULL) {
+    return;
+  }
+
+  std::vector<int16_t> a_20ms(kSamples10ms * 2, 100);
+  std::vector<int16_t> b_40ms(kSamples10ms * 4, 200);
+  std::vector<int16_t> c_10ms(kSamples10ms, 50);
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "A40"));
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "B40"));
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "C40"));
+  EXPECT_EQ(AM_STATUS_OK,
+            am_mixer_push_frame(mixer, "A40", &a_20ms[0], a_20ms.size()));
+  EXPECT_EQ(AM_STATUS_OK,
+            am_mixer_push_frame(mixer, "B40", &b_40ms[0], b_40ms.size()));
+  EXPECT_EQ(AM_STATUS_OK,
+            am_mixer_push_frame(mixer, "C40", &c_10ms[0], c_10ms.size()));
+
+  std::vector<int16_t> out_a(kSamples10ms * 4, -1);
+  std::vector<int16_t> out_b(kSamples10ms * 4, -1);
+  am_mix_output_t outputs[] = {
+      {"A40", &out_a[0], out_a.size()},
+      {"B40", &out_b[0], out_b.size()},
+  };
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer, 40, outputs, 2));
+  const int16_t expected_a[] = {250, 200, 200, 200};
+  const int16_t expected_b[] = {150, 100, 0, 0};
+  for (size_t block = 0; block < 4; ++block) {
+    ExpectBlockValue(out_a, block, kSamples10ms, expected_a[block]);
+    ExpectBlockValue(out_b, block, kSamples10ms, expected_b[block]);
+  }
+
+  std::fill(out_a.begin(), out_a.end(), -1);
+  std::fill(out_b.begin(), out_b.end(), -1);
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer, 40, outputs, 2));
+  EXPECT_ALL_EQ(out_a, 0);
+  EXPECT_ALL_EQ(out_b, 0);
+  am_mixer_destroy(mixer);
+}
+
+void TestMix40msMatchesFour10msCallsUnderLimiting() {
+  const size_t kSamples10ms = 960;
+  am_config_t config = ValidConfig();
+  am_mixer_t* mixer_40ms = NULL;
+  am_mixer_t* mixer_10ms = NULL;
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer_40ms));
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer_10ms));
+  if (mixer_40ms == NULL || mixer_10ms == NULL) {
+    am_mixer_destroy(mixer_40ms);
+    am_mixer_destroy(mixer_10ms);
+    return;
+  }
+
+  std::vector<int16_t> frame(kSamples10ms * 4);
+  for (size_t sample = 0; sample < frame.size(); ++sample) {
+    frame[sample] = sample % 2 == 0 ? 30000 : -30000;
+  }
+  am_mixer_t* mixers[] = {mixer_40ms, mixer_10ms};
+  for (size_t mixer_index = 0; mixer_index < 2; ++mixer_index) {
+    EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixers[mixer_index], "high-a"));
+    EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixers[mixer_index], "high-b"));
+    EXPECT_EQ(AM_STATUS_OK,
+              am_mixer_push_frame(mixers[mixer_index], "high-a", &frame[0],
+                                  frame.size()));
+    EXPECT_EQ(AM_STATUS_OK,
+              am_mixer_push_frame(mixers[mixer_index], "high-b", &frame[0],
+                                  frame.size()));
+  }
+
+  std::vector<int16_t> output_40ms(kSamples10ms * 4, 0);
+  am_mix_output_t output_40 = {"monitor", &output_40ms[0],
+                                output_40ms.size()};
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer_40ms, 40, &output_40, 1));
+
+  std::vector<int16_t> output_10ms(kSamples10ms * 4, 0);
+  for (size_t block = 0; block < 4; ++block) {
+    am_mix_output_t output_10 = {
+        "monitor", &output_10ms[block * kSamples10ms], kSamples10ms};
+    EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer_10ms, 10, &output_10, 1));
+  }
+  for (size_t sample = 0; sample < output_40ms.size(); ++sample) {
+    const int difference = static_cast<int>(output_40ms[sample]) -
+                           static_cast<int>(output_10ms[sample]);
+    EXPECT_TRUE(difference >= -1 && difference <= 1);
+  }
+  am_mixer_destroy(mixer_40ms);
+  am_mixer_destroy(mixer_10ms);
+}
+
+void TestMix40msCancelsSelfAcrossFormats() {
+  const uint32_t rates[] = {8000, 16000, 32000, 48000};
+  const uint32_t channels[] = {1, 2};
+  for (size_t rate = 0; rate < sizeof(rates) / sizeof(rates[0]); ++rate) {
+    for (size_t channel = 0;
+         channel < sizeof(channels) / sizeof(channels[0]); ++channel) {
+      am_config_t config = ValidConfig();
+      config.sample_rate_hz = rates[rate];
+      config.channels = channels[channel];
+      const size_t samples_10ms =
+          static_cast<size_t>(rates[rate] / 100) * channels[channel];
+      am_mixer_t* mixer = NULL;
+      EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer));
+      if (mixer == NULL) {
+        continue;
+      }
+
+      std::vector<int16_t> frame(samples_10ms * 4);
+      for (size_t sample = 0; sample < frame.size(); ++sample) {
+        frame[sample] = sample % 2 == 0
+                            ? std::numeric_limits<int16_t>::min()
+                            : std::numeric_limits<int16_t>::max();
+      }
+      std::vector<int16_t> output(frame.size(), -1);
+      EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "self40"));
+      EXPECT_EQ(AM_STATUS_OK,
+                am_mixer_push_frame(mixer, "self40", &frame[0],
+                                    frame.size()));
+      am_mix_output_t self_output = {"self40", &output[0], output.size()};
+      EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer, 40, &self_output, 1));
+      EXPECT_ALL_EQ(output, 0);
+      am_mixer_destroy(mixer);
+    }
+  }
+}
+
+void TestMix100msRetainsNewestBlocksFromOversizedPush() {
+  const size_t kSamples10ms = 960;
+  am_config_t config = ValidConfig();
+  am_mixer_t* mixer = NULL;
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer));
+  if (mixer == NULL) {
+    return;
+  }
+
+  std::vector<int16_t> frame(kSamples10ms * 12);
+  for (size_t block = 0; block < 12; ++block) {
+    std::fill(frame.begin() + block * kSamples10ms,
+              frame.begin() + (block + 1) * kSamples10ms,
+              static_cast<int16_t>(100 + block));
+  }
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "overflow100"));
+  EXPECT_EQ(AM_STATUS_OK_DROPPED_OLD_DATA,
+            am_mixer_push_frame(mixer, "overflow100", &frame[0],
+                                frame.size()));
+
+  std::vector<int16_t> output(kSamples10ms * 10, -1);
+  am_mix_output_t mix_output = {"listener100", &output[0], output.size()};
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_mix(mixer, 100, &mix_output, 1));
+  for (size_t block = 0; block < 10; ++block) {
+    ExpectBlockValue(output, block, kSamples10ms,
+                     static_cast<int16_t>(102 + block));
+  }
+  am_mixer_destroy(mixer);
+}
+
 void TestMixValidatesOneSliceOutputsWithoutConsuming() {
   const size_t kSamples10ms = 960;
   std::vector<int16_t> frame(kSamples10ms, 100);
@@ -339,7 +506,7 @@ void TestMixValidatesOneSliceOutputsWithoutConsuming() {
   EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
             am_mixer_mix(mixer, 0, &valid, 1));
   EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
-            am_mixer_mix(mixer, 20, &valid, 1));
+            am_mixer_mix(mixer, 11, &valid, 1));
   EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
             am_mixer_mix(mixer, 10, NULL, 1));
   EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
@@ -411,6 +578,10 @@ void RunTests() {
   TestPushFrameValidatesAndQueuesMultiBlockBatches();
   TestMixProducesExactMultiTargetMixMinusAndConsumesSources();
   TestMixSelfOnlyAndEmptyRegistryProduceSilence();
+  TestMix40msUsesUnevenSourceQueueSnapshots();
+  TestMix40msMatchesFour10msCallsUnderLimiting();
+  TestMix40msCancelsSelfAcrossFormats();
+  TestMix100msRetainsNewestBlocksFromOversizedPush();
   TestMixValidatesOneSliceOutputsWithoutConsuming();
   TestStatusStrings();
 }
