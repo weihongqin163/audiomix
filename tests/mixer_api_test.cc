@@ -200,7 +200,7 @@ void TestStatusStrings() {
                              am_status_string(expected[i].status)));
   }
   EXPECT_EQ(0, std::strcmp("unknown status",
-                           am_status_string(static_cast<am_status_t>(1234))));
+                           am_status_string(static_cast<am_status_t>(2))));
 }
 
 void RunTests() {

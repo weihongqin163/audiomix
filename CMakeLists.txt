@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.15)
 project(audiomix VERSION 1.0.0 LANGUAGES C CXX)
 
+find_package(Threads REQUIRED)
+
 option(AUDIOMIX_BUILD_TESTS "Build audiomix tests" ON)
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +20,7 @@ target_include_directories(audiomix PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_include_directories(audiomix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(audiomix PRIVATE Threads::Threads)
 set_target_properties(audiomix PROPERTIES
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES
@@ -28,7 +31,7 @@ if(AUDIOMIX_BUILD_TESTS)
   enable_testing()
   function(audiomix_add_cpp_test name)
     add_executable(${name} tests/${name}.cc)
-    target_link_libraries(${name} PRIVATE audiomix)
+    target_link_libraries(${name} PRIVATE audiomix Threads::Threads)
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME ${name} COMMAND ${name})
   endfunction()
