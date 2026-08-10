@@ -62,6 +62,22 @@ and if necessary the oldest part of the incoming batch, is discarded. The
 push returns `AM_STATUS_OK_DROPPED_OLD_DATA`: the new input was accepted, so
 callers must treat both that status and `AM_STATUS_OK` as success.
 
+`min_buffer_duration_ms` is a global per-source start/restart prebuffer
+threshold. It must be positive, divisible by 10 ms, and no greater than
+`max_buffer_duration_ms`. `max_buffer_duration_ms` remains the per-source
+queue capacity; it does not determine when a source starts contributing.
+
+A new source retains pushed PCM but contributes nothing until its queue reaches
+the minimum threshold. Waiting sources are silent and are not consumed. Once a
+source is ready, it continues contributing even below the threshold until a
+successful `am_mixer_mix` exhausts its queue; it must then accumulate the
+minimum threshold again before contributing. A ready source with fewer blocks
+than a requested mix contributes its available blocks, then silence. If every
+source is waiting, `am_mixer_mix` still succeeds and outputs silence.
+
+`am_config_t.struct_size` must equal `sizeof(am_config_t)` exactly. Smaller
+and larger configuration layouts are unsupported.
+
 For each sample, the mixer first computes an exact `int64_t` total, then
 subtracts the target source contribution. Only that exact mix-minus value is
 converted to float, limited, rounded, and clipped:
@@ -73,8 +89,8 @@ wrong:   limiter(A + B + C + D) - A
 
 An unknown target ID that is not a registered input source has a zero self
 contribution. Its output is therefore the full mix of all available sources.
-Missing source blocks are silence, and all sources represented by a successful
-mix are consumed even when they are not named as output targets.
+Missing source blocks are silence, and ready sources represented by a
+successful mix are consumed even when they are not named as output targets.
 
 ## Concurrency and Buffer Lifetime
 
