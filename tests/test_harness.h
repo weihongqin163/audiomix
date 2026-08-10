@@ -29,7 +29,7 @@ inline void ExpectTrue(bool value, const char* file, int line) {
 
 inline void ExpectNear(double actual, double expected, double tolerance,
                        const char* file, int line) {
-  if (std::fabs(actual - expected) > tolerance) {
+  if (!(std::fabs(actual - expected) <= tolerance)) {
     ++Failures();
     std::cerr << file << ':' << line << " values differ\n";
   }
