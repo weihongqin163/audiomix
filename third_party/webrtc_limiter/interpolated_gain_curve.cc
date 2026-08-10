@@ -28,7 +28,7 @@ InterpolatedGainCurve::InterpolatedGainCurve(
 
 // Looks up a gain to apply given a non-negative input level.
 float InterpolatedGainCurve::LookUpGainToApply(float input_level) const {
-  if (input_level <= approximation_params_x_[0]) {
+  if (!(input_level > approximation_params_x_[0])) {
     // Identity region.
     return 1.0f;
   }

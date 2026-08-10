@@ -1,7 +1,19 @@
+#include <limits>
+
 #include "tests/test_harness.h"
 #include "third_party/webrtc_limiter/interpolated_gain_curve.h"
 
 namespace {
+
+void TestExceptionalInputsReturnSafeGains() {
+  audiomix::webrtc_limiter::InterpolatedGainCurve curve;
+
+  EXPECT_EQ(1.0f, curve.LookUpGainToApply(-1.0f));
+  EXPECT_EQ(1.0f, curve.LookUpGainToApply(
+                       std::numeric_limits<float>::quiet_NaN()));
+  EXPECT_EQ(0.0f, curve.LookUpGainToApply(
+                       std::numeric_limits<float>::infinity()));
+}
 
 void TestPinnedInterpolationValues() {
   audiomix::webrtc_limiter::InterpolatedGainCurve curve;
@@ -30,6 +42,7 @@ void TestGainCurveBoundsAndMonotonicOutput() {
 }
 
 void RunTests() {
+  TestExceptionalInputsReturnSafeGains();
   TestPinnedInterpolationValues();
   TestGainCurveBoundsAndMonotonicOutput();
 }
