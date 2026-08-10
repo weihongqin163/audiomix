@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(audiomix SHARED src/c_api.cc)
+target_sources(audiomix PRIVATE src/source_queue.cc)
 target_include_directories(audiomix PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -28,4 +29,7 @@ if(AUDIOMIX_BUILD_TESTS)
   add_executable(public_header_c_test tests/public_header_c_test.c)
   target_link_libraries(public_header_c_test PRIVATE audiomix)
   add_test(NAME public_header_c_test COMMAND public_header_c_test)
+
+  audiomix_add_cpp_test(source_queue_test)
+  target_sources(source_queue_test PRIVATE src/source_queue.cc)
 endif()
