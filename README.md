@@ -62,8 +62,9 @@ and if necessary the oldest part of the incoming batch, is discarded. The
 push returns `AM_STATUS_OK_DROPPED_OLD_DATA`: the new input was accepted, so
 callers must treat both that status and `AM_STATUS_OK` as success.
 
-`min_buffer_duration_ms` is a global per-source start/restart prebuffer
-threshold. It must be positive, divisible by 10 ms, and no greater than
+`min_buffer_duration_ms` is a mixer-wide start/restart prebuffer threshold
+applied independently to each source. It must be positive, divisible by 10 ms,
+and no greater than
 `max_buffer_duration_ms`. `max_buffer_duration_ms` remains the per-source
 queue capacity; it does not determine when a source starts contributing.
 
@@ -89,8 +90,9 @@ wrong:   limiter(A + B + C + D) - A
 
 An unknown target ID that is not a registered input source has a zero self
 contribution. Its output is therefore the full mix of all available sources.
-Missing source blocks are silence, and ready sources represented by a
-successful mix are consumed even when they are not named as output targets.
+Missing source blocks are silence. Every ready source in the mix snapshot is
+consumed by a successful `am_mixer_mix`, even when it is not named as an output
+target.
 
 ## Concurrency and Buffer Lifetime
 
