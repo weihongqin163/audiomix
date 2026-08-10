@@ -85,6 +85,7 @@ if(AUDIOMIX_BUILD_TESTS)
     third_party/webrtc_limiter/fixed_digital_level_estimator.cc
     third_party/webrtc_limiter/interpolated_gain_curve.cc
     third_party/webrtc_limiter/limiter.cc)
+  set_tests_properties(mixer_concurrency_test PROPERTIES TIMEOUT 30)
   audiomix_add_cpp_test(webrtc_gain_curve_test)
   target_sources(webrtc_gain_curve_test PRIVATE
     third_party/webrtc_limiter/compute_interpolated_gain_curve.cc

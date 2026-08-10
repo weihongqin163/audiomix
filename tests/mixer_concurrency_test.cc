@@ -220,7 +220,13 @@ void TestSecondMixReturnsBusyWithoutChangingData() {
   std::thread first_mix(
       [&] { first_status = mixer.Mix(100, first_descriptors, 3); });
 
-  EXPECT_TRUE(mix_entered.WaitForArrivals(1));
+  const bool mix_arrived = mix_entered.WaitForArrivals(1);
+  EXPECT_TRUE(mix_arrived);
+  if (!mix_arrived) {
+    mix_entered.Release();
+    first_mix.join();
+    return;
+  }
   const am_status_t second_status = mixer.Mix(100, second_descriptors, 3);
   EXPECT_ALL_EQ(first_monitor, -11);
   EXPECT_ALL_EQ(first_a, -12);
