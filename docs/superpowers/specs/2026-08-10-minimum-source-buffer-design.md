@@ -3,7 +3,7 @@
 ## Status
 
 - Date: 2026-08-10
-- State: approved in conversation; written review pending
+- State: approved
 - Scope: source eligibility for mixing
 
 ## 1. Purpose
