@@ -35,6 +35,8 @@ class MixerCore {
 
   am_status_t AddSource(const char* id);
   am_status_t RemoveSource(const char* id);
+  am_status_t PushFrame(const char* id, const int16_t* samples,
+                        size_t sample_count);
   am_status_t RequiredSamples(uint32_t duration_ms, size_t* out) const;
 
  private:

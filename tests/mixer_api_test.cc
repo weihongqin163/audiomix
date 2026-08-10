@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <vector>
 
 #include "audiomix/audiomix.h"
 #include "tests/test_harness.h"
@@ -175,6 +176,64 @@ void TestSourceLifecycle() {
   am_mixer_destroy(NULL);
 }
 
+void TestPushFrameValidatesAndQueuesMultiBlockBatches() {
+  const size_t kSamples10ms = 960;
+  std::vector<int16_t> one_block(kSamples10ms, 1);
+  std::vector<int16_t> four_blocks(kSamples10ms * 4, 2);
+  std::vector<int16_t> twelve_blocks(kSamples10ms * 12, 3);
+
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_push_frame(NULL, "A", &one_block[0], one_block.size()));
+
+  am_config_t config = ValidConfig();
+  am_mixer_t* mixer = NULL;
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_create(&config, &mixer));
+  if (mixer == NULL) {
+    return;
+  }
+
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_push_frame(mixer, NULL, &one_block[0], one_block.size()));
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_push_frame(mixer, "", &one_block[0], one_block.size()));
+  EXPECT_EQ(AM_STATUS_SOURCE_NOT_FOUND,
+            am_mixer_push_frame(mixer, "missing", &one_block[0],
+                                one_block.size()));
+
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "invalid"));
+  EXPECT_EQ(AM_STATUS_INVALID_ARGUMENT,
+            am_mixer_push_frame(mixer, "invalid", NULL, one_block.size()));
+  EXPECT_EQ(AM_STATUS_INVALID_FRAME_SIZE,
+            am_mixer_push_frame(mixer, "invalid", &one_block[0], 0));
+  EXPECT_EQ(AM_STATUS_INVALID_FRAME_SIZE,
+            am_mixer_push_frame(mixer, "invalid", &one_block[0],
+                                one_block.size() - 1));
+
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "one-block"));
+  EXPECT_EQ(AM_STATUS_OK,
+            am_mixer_push_frame(mixer, "one-block", &one_block[0],
+                                one_block.size()));
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "four-blocks"));
+  EXPECT_EQ(AM_STATUS_OK,
+            am_mixer_push_frame(mixer, "four-blocks", &four_blocks[0],
+                                four_blocks.size()));
+
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "oversized"));
+  EXPECT_EQ(AM_STATUS_OK_DROPPED_OLD_DATA,
+            am_mixer_push_frame(mixer, "oversized", &twelve_blocks[0],
+                                twelve_blocks.size()));
+
+  EXPECT_EQ(AM_STATUS_OK, am_mixer_add_source(mixer, "overflow"));
+  EXPECT_EQ(AM_STATUS_OK,
+            am_mixer_push_frame(mixer, "overflow", &four_blocks[0],
+                                four_blocks.size()));
+  EXPECT_EQ(AM_STATUS_OK_DROPPED_OLD_DATA,
+            am_mixer_push_frame(mixer, "overflow", &twelve_blocks[0],
+                                twelve_blocks.size()));
+
+  am_mixer_destroy(mixer);
+}
+
 void TestStatusStrings() {
   struct StatusText {
     am_status_t status;
@@ -209,6 +268,7 @@ void RunTests() {
   TestCreateRejectsInvalidArgumentsAndFormats();
   TestRequiredSamplesValidatesAndUsesCheckedArithmetic();
   TestSourceLifecycle();
+  TestPushFrameValidatesAndQueuesMultiBlockBatches();
   TestStatusStrings();
 }
 

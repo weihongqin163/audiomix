@@ -113,10 +113,15 @@ extern "C" AM_API am_status_t am_mixer_add_source(am_mixer_t* mixer,
   }
 }
 
-extern "C" AM_API am_status_t am_mixer_push_frame(am_mixer_t*, const char*,
-                                                   const int16_t*, size_t) {
+extern "C" AM_API am_status_t am_mixer_push_frame(am_mixer_t* mixer,
+                                                   const char* source_id,
+                                                   const int16_t* samples,
+                                                   size_t sample_count) {
   try {
-    return AM_STATUS_INTERNAL_ERROR;
+    if (mixer == NULL) {
+      return AM_STATUS_INVALID_ARGUMENT;
+    }
+    return mixer->implementation->PushFrame(source_id, samples, sample_count);
   } catch (const std::bad_alloc&) {
     return AM_STATUS_OUT_OF_MEMORY;
   } catch (...) {

@@ -62,6 +62,45 @@ am_status_t MixerCore::RemoveSource(const char* id) {
   return AM_STATUS_OK;
 }
 
+am_status_t MixerCore::PushFrame(const char* id, const int16_t* samples,
+                                 size_t sample_count) {
+  if (id == NULL || id[0] == '\0') {
+    return AM_STATUS_INVALID_ARGUMENT;
+  }
+
+  std::shared_ptr<SourceState> source;
+  {
+    std::lock_guard<std::mutex> registry_lock(registry_mutex_);
+    for (std::map<std::string, std::shared_ptr<SourceState> >::const_iterator
+             source_it = sources_.begin();
+         source_it != sources_.end(); ++source_it) {
+      if (source_it->first == id) {
+        source = source_it->second;
+        break;
+      }
+    }
+  }
+  if (!source) {
+    return AM_STATUS_SOURCE_NOT_FOUND;
+  }
+
+  std::lock_guard<std::mutex> source_lock(source->mutex);
+  if (!source->active) {
+    return AM_STATUS_SOURCE_NOT_FOUND;
+  }
+  if (samples == NULL) {
+    return AM_STATUS_INVALID_ARGUMENT;
+  }
+  if (sample_count == 0 || config_.samples_10ms == 0 ||
+      sample_count % config_.samples_10ms != 0) {
+    return AM_STATUS_INVALID_FRAME_SIZE;
+  }
+
+  return source->queue.Push(samples, sample_count)
+             ? AM_STATUS_OK_DROPPED_OLD_DATA
+             : AM_STATUS_OK;
+}
+
 am_status_t MixerCore::RequiredSamples(uint32_t duration_ms, size_t* out) const {
   if (out == NULL) {
     return AM_STATUS_INVALID_ARGUMENT;
