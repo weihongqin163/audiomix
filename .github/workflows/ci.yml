@@ -1,0 +1,100 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-gcc
+            os: ubuntu-latest
+            cc: gcc
+            cxx: g++
+          - name: ubuntu-clang
+            os: ubuntu-latest
+            cc: clang
+            cxx: clang++
+          - name: macos-appleclang
+            os: macos-latest
+            cc: clang
+            cxx: clang++
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      INSTALL_PREFIX: ${{ runner.temp }}/audiomix-prefix
+      CONSUMER_BUILD: ${{ runner.temp }}/audiomix-consumer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DAUDIOMIX_BUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: >-
+          ctest --test-dir build --build-config Release
+          --output-on-failure
+      - name: Install
+        run: >-
+          cmake --install build --config Release
+          --prefix "$INSTALL_PREFIX"
+      - name: Locate installed package
+        shell: bash
+        run: |
+          config_file="$(find "$INSTALL_PREFIX" -type f -name audiomixConfig.cmake -print)"
+          config_count="$(printf '%s\n' "$config_file" | sed '/^$/d' | wc -l | tr -d ' ')"
+          test "$config_count" -eq 1
+          printf 'AUDIOMIX_PACKAGE_DIR=%s\n' "$(dirname "$config_file")" >> "$GITHUB_ENV"
+      - name: Configure installed consumers
+        run: >-
+          cmake -S tests/install_consumer -B "$CONSUMER_BUILD"
+          -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_PREFIX_PATH=$INSTALL_PREFIX"
+          "-Daudiomix_DIR=$AUDIOMIX_PACKAGE_DIR"
+          -DCMAKE_FIND_PACKAGE_NO_PACKAGE_REGISTRY=TRUE
+          -DCMAKE_FIND_PACKAGE_NO_SYSTEM_PACKAGE_REGISTRY=TRUE
+          -DCMAKE_FIND_USE_PACKAGE_REGISTRY=FALSE
+          -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=FALSE
+      - name: Build installed consumers
+        run: >-
+          cmake --build "$CONSUMER_BUILD" --config Release --parallel
+          --target install_consumer installed_mix_minus_example
+      - name: Run installed consumer
+        run: "$CONSUMER_BUILD/install_consumer"
+      - name: Run installed mix-minus example
+        run: "$CONSUMER_BUILD/installed_mix_minus_example"
+
+  tsan:
+    name: ubuntu-clang-tsan
+    runs-on: ubuntu-latest
+    env:
+      CC: clang
+      CXX: clang++
+      TSAN_OPTIONS: halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: >-
+          cmake -S . -B build-tsan
+          -DCMAKE_BUILD_TYPE=Release
+          -DAUDIOMIX_BUILD_TESTS=ON
+          -DAUDIOMIX_SANITIZER=thread
+      - name: Build concurrency test
+        run: >-
+          cmake --build build-tsan --config Release --parallel
+          --target mixer_concurrency_test
+      - name: Test concurrency
+        run: >-
+          ctest --test-dir build-tsan --build-config Release
+          -R '^mixer_concurrency_test$' --output-on-failure
