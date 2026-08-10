@@ -56,6 +56,10 @@ set_target_properties(audiomix PROPERTIES
   SOVERSION 1)
 audiomix_enable_sanitizer(audiomix)
 
+add_executable(mix_minus_example examples/mix_minus_example.c)
+target_link_libraries(mix_minus_example PRIVATE audiomix)
+audiomix_enable_sanitizer(mix_minus_example)
+
 if(AUDIOMIX_BUILD_TESTS)
   enable_testing()
   function(audiomix_add_cpp_test name)
@@ -70,6 +74,11 @@ if(AUDIOMIX_BUILD_TESTS)
   target_link_libraries(public_header_c_test PRIVATE audiomix)
   audiomix_enable_sanitizer(public_header_c_test)
   add_test(NAME public_header_c_test COMMAND public_header_c_test)
+
+  add_executable(abi_smoke_test tests/abi_smoke_test.c)
+  target_link_libraries(abi_smoke_test PRIVATE audiomix)
+  audiomix_enable_sanitizer(abi_smoke_test)
+  add_test(NAME abi_smoke_test COMMAND abi_smoke_test)
 
   audiomix_add_cpp_test(source_queue_test)
   target_sources(source_queue_test PRIVATE src/source_queue.cc)
