@@ -87,11 +87,13 @@ if(AUDIOMIX_BUILD_TESTS)
   enable_testing()
 
   add_test(NAME install_smoke
-    COMMAND ${CMAKE_COMMAND}
+    COMMAND "${CMAKE_COMMAND}"
       "-DPROJECT_BINARY_DIR=${CMAKE_BINARY_DIR}"
       "-DCONSUMER_SOURCE_DIR=${CMAKE_SOURCE_DIR}/tests/install_consumer"
       "-DSMOKE_ROOT=${CMAKE_BINARY_DIR}/install-smoke"
-      -P ${CMAKE_SOURCE_DIR}/tests/install_smoke.cmake)
+      "-DTEST_CONFIG=$<CONFIG>"
+      "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
+      -P "${CMAKE_SOURCE_DIR}/tests/install_smoke.cmake")
 
   function(audiomix_add_cpp_test name)
     add_executable(${name} tests/${name}.cc)
