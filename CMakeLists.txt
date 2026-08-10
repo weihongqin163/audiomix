@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(audiomix SHARED src/c_api.cc)
 target_sources(audiomix PRIVATE
+  src/mixer_core.cc
   src/source_queue.cc
   third_party/webrtc_limiter/compute_interpolated_gain_curve.cc
   third_party/webrtc_limiter/fixed_digital_level_estimator.cc
@@ -38,6 +39,7 @@ if(AUDIOMIX_BUILD_TESTS)
 
   audiomix_add_cpp_test(source_queue_test)
   target_sources(source_queue_test PRIVATE src/source_queue.cc)
+  audiomix_add_cpp_test(mixer_api_test)
   audiomix_add_cpp_test(webrtc_gain_curve_test)
   target_sources(webrtc_gain_curve_test PRIVATE
     third_party/webrtc_limiter/compute_interpolated_gain_curve.cc

@@ -1,0 +1,81 @@
+#include "mixer_core.h"
+
+#include <limits>
+#include <utility>
+
+namespace audiomix {
+namespace {
+
+bool CheckedMultiply(size_t left, size_t right, size_t* result) {
+  if (left != 0 && right > std::numeric_limits<size_t>::max() / left) {
+    return false;
+  }
+  *result = left * right;
+  return true;
+}
+
+}  // namespace
+
+MixerCore::MixerCore(const MixerConfig& config) : config_(config) {}
+
+am_status_t MixerCore::AddSource(const char* id) {
+  if (id == NULL || id[0] == '\0') {
+    return AM_STATUS_INVALID_ARGUMENT;
+  }
+
+  std::string copied_id(id);
+  {
+    std::lock_guard<std::mutex> registry_lock(registry_mutex_);
+    if (sources_.find(copied_id) != sources_.end()) {
+      return AM_STATUS_ALREADY_EXISTS;
+    }
+  }
+
+  std::shared_ptr<SourceState> source(new SourceState(
+      config_.samples_10ms, config_.queue_capacity_blocks));
+
+  std::lock_guard<std::mutex> registry_lock(registry_mutex_);
+  if (sources_.find(copied_id) != sources_.end()) {
+    return AM_STATUS_ALREADY_EXISTS;
+  }
+  sources_.insert(
+      std::make_pair(std::move(copied_id), std::move(source)));
+  return AM_STATUS_OK;
+}
+
+am_status_t MixerCore::RemoveSource(const char* id) {
+  if (id == NULL || id[0] == '\0') {
+    return AM_STATUS_INVALID_ARGUMENT;
+  }
+
+  std::lock_guard<std::mutex> registry_lock(registry_mutex_);
+  std::map<std::string, std::shared_ptr<SourceState> >::iterator source_it =
+      sources_.find(id);
+  if (source_it == sources_.end()) {
+    return AM_STATUS_OK;
+  }
+
+  const std::shared_ptr<SourceState> source = source_it->second;
+  std::lock_guard<std::mutex> source_lock(source->mutex);
+  source->active = false;
+  sources_.erase(source_it);
+  return AM_STATUS_OK;
+}
+
+am_status_t MixerCore::RequiredSamples(uint32_t duration_ms, size_t* out) const {
+  if (out == NULL) {
+    return AM_STATUS_INVALID_ARGUMENT;
+  }
+  *out = 0;
+  if (duration_ms == 0 || duration_ms % 10 != 0) {
+    return AM_STATUS_INVALID_ARGUMENT;
+  }
+
+  const size_t blocks = static_cast<size_t>(duration_ms / 10);
+  if (!CheckedMultiply(blocks, config_.samples_10ms, out)) {
+    return AM_STATUS_INVALID_ARGUMENT;
+  }
+  return AM_STATUS_OK;
+}
+
+}  // namespace audiomix

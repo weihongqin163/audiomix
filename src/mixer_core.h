@@ -1,0 +1,48 @@
+#ifndef AUDIOMIX_SRC_MIXER_CORE_H_
+#define AUDIOMIX_SRC_MIXER_CORE_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "audiomix/audiomix.h"
+#include "source_queue.h"
+
+namespace audiomix {
+
+struct MixerConfig {
+  size_t sample_rate_hz;
+  size_t channels;
+  size_t samples_10ms;
+  size_t queue_capacity_blocks;
+};
+
+struct SourceState {
+  SourceState(size_t samples, size_t capacity)
+      : active(true), queue(samples, capacity) {}
+
+  bool active;
+  std::mutex mutex;
+  SourceQueue queue;
+};
+
+class MixerCore {
+ public:
+  explicit MixerCore(const MixerConfig& config);
+
+  am_status_t AddSource(const char* id);
+  am_status_t RemoveSource(const char* id);
+  am_status_t RequiredSamples(uint32_t duration_ms, size_t* out) const;
+
+ private:
+  MixerConfig config_;
+  mutable std::mutex registry_mutex_;
+  std::map<std::string, std::shared_ptr<SourceState> > sources_;
+};
+
+}  // namespace audiomix
+
+#endif  // AUDIOMIX_SRC_MIXER_CORE_H_
