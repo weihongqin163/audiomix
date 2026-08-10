@@ -21,7 +21,7 @@
 - `src/mix_engine.h`, `src/mix_engine.cc`: exact total-minus-self computation and limiter conversion for one 10 ms slice.
 - `third_party/webrtc_limiter/agc2_common.h`: retained limiter constants only.
 - `third_party/webrtc_limiter/gain_map_internal.h`: gain-map lookup helper adapted to STL containers.
-- `third_party/webrtc_limiter/compute_interpolated_gain_curve.h`, `.cc`: pinned gain-curve table generation.
+- `third_party/webrtc_limiter/compute_interpolated_gain_curve.h`, `.cc`: exposes the exact pinned precomputed runtime x/m/q gain-curve tables without porting the upstream test-only generator dependencies.
 - `third_party/webrtc_limiter/interpolated_gain_curve.h`, `.cc`: soft-knee lookup and interpolation.
 - `third_party/webrtc_limiter/fixed_digital_level_estimator.h`, `.cc`: shared-channel peak envelope and attack/decay state.
 - `third_party/webrtc_limiter/limiter.h`, `.cc`: 10 ms stateful limiter over interleaved float PCM.
@@ -408,7 +408,7 @@ static const int kInterpolatedGainCurveKneePoints = 22;
 static const int kInterpolatedGainCurveBeyondKneePoints = 10;
 ```
 
-Adapt `compute_interpolated_gain_curve` and `interpolated_gain_curve` line-for-line from the pinned revision into namespace `audiomix::webrtc_limiter`. Replace `rtc::ArrayView`, WebRTC checks, metrics, and data dumpers with `std::array`, bounds established by constructors, and return values. Preserve the upstream coefficients and interpolation order; do not retune the curve.
+At the pinned revision, upstream `compute_interpolated_gain_curve` is a test-only coefficient regenerator that depends on `agc2_testing_common` and `limiter_db_gain_curve`, which are outside the six-file derived boundary recorded in `NOTICE`. Intentionally exclude those dependencies. Adapt `compute_interpolated_gain_curve` within that boundary to expose the exact pinned precomputed runtime x/m/q tables consumed by `InterpolatedGainCurve`, and adapt the runtime lookup into namespace `audiomix::webrtc_limiter`. Replace `rtc::ArrayView`, WebRTC checks, metrics, and data dumpers with `std::array`, bounds established by constructors, and return values. Preserve every table literal and the runtime lookup and interpolation operation order; do not retune the curve.
 
 - [ ] **Step 5: Run gain-curve tests**
 
