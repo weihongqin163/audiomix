@@ -53,9 +53,7 @@ target_include_directories(audiomix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(audiomix PRIVATE Threads::Threads)
 set_target_properties(audiomix PROPERTIES
   CXX_VISIBILITY_PRESET hidden
-  VISIBILITY_INLINES_HIDDEN YES
-  VERSION ${PROJECT_VERSION}
-  SOVERSION 1)
+  VISIBILITY_INLINES_HIDDEN YES)
 audiomix_enable_sanitizer(audiomix)
 
 add_executable(mix_minus_example examples/mix_minus_example.c)
