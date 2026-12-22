@@ -6,6 +6,13 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 option(AUDIOMIX_BUILD_TESTS "Build audiomix tests" ON)
+option(AUDIOMIX_STATIC_CXX_RUNTIME
+  "Embed GCC C++ and compiler runtimes in the Linux shared library" OFF)
+if(AUDIOMIX_STATIC_CXX_RUNTIME AND
+   (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
+    NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU"))
+  message(FATAL_ERROR "AUDIOMIX_STATIC_CXX_RUNTIME requires GCC on Linux")
+endif()
 set(AUDIOMIX_SANITIZER "" CACHE STRING "address, undefined, or thread")
 set_property(CACHE AUDIOMIX_SANITIZER PROPERTY STRINGS
   "" address undefined thread)
@@ -51,6 +58,11 @@ target_include_directories(audiomix PUBLIC
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_include_directories(audiomix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(audiomix PRIVATE Threads::Threads)
+if(AUDIOMIX_STATIC_CXX_RUNTIME)
+  target_link_options(audiomix PRIVATE
+    -static-libstdc++ -static-libgcc
+    -Wl,--exclude-libs,ALL -Wl,-z,defs)
+endif()
 set_target_properties(audiomix PROPERTIES
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES)

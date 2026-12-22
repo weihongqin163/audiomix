@@ -13,6 +13,10 @@ ctest --test-dir build --output-on-failure
 cmake --install build --prefix /path/to/audiomix-prefix
 ```
 
+For the ARM64 build targeting Kylin Advanced Server V10SP1, including
+embedded GCC C++ runtimes, use the `build-linux-arm64/` output directory; see
+[`docs/build-kylin-v10sp1-arm64.md`](docs/build-kylin-v10sp1-arm64.md).
+
 An installed CMake consumer uses the exported `audiomix::audiomix` target:
 
 ```cmake
